@@ -38,6 +38,39 @@ restores size, mtime and ctime can stay unnoticed. What they do provide:
 - a cross-account object that appears despite the directory rule, for instance after
   an administrator changed the rights, is checked on the descriptor.
 
+## Where the state may live (directory rule)
+
+`secureMetadataDir()` runs before every load and every init:
+
+1. Canonicalise the PARENT of the requested directory (`realpath`), or its nearest
+   existing ancestor when init has to create the tail. The directory itself is not
+   resolved, so a link there stays visible to the type rule.
+2. Every directory from there up to `/` belongs to the running (effective) account or
+   to the superuser and is writable by group/others only with the sticky bit.
+3. The metadata directory and every role file are judged on that canonical path, the
+   path all further IO uses. Judging them through the requested path, as the client
+   did until 2026-12-02, let a link above the directory that was re-pointed during
+   the check make the client approve one directory and then use another.
+4. `initClient()` looks again once `mkdir -p` has created the directory and before
+   the first byte is written: `mkdir -p` succeeds on a directory or a link that is
+   already there, and in a sticky parent such as `/tmp` another account can plant
+   one between the check and `mkdir`. The re-check must find a real, private
+   directory of this account at the same canonical path (`INSECURE_LOCAL_STATE`,
+   `LOCAL_STATE_CHANGED` when the tail resolves elsewhere).
+
+The walk in step 2 goes from the directory upwards, as OpenSSH's `safe_path()` does;
+SEI CERT FIO15-C (a recommendation) walks from `/` down, and so does the activation
+store. For a check of fixed canonical paths the order does not change the verdict: an
+attack needs a directory on the path that the attacker can write; the topmost such
+directory cannot be replaced by the attacker (its parent is not theirs) and cannot be
+made secure by them (`chmod` and `chown` need its owner or the superuser), so it
+fails the rule whenever the walk reaches it. The order would matter for a walk that
+descends through already-checked directory handles (`openat`), which the client does
+not do (see the `openat2` section below). OpenSSH is stricter in one respect: it
+accepts no group/other write even with the sticky bit; the client accepts a sticky
+`/tmp`-like ancestor, because only the owner of an entry can rename or delete it
+there and the directory itself must still be private.
+
 ## What a read does
 
 `readTrustedFileOnce()`, the only reader of trusted state:

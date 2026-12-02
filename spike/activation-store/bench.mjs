@@ -142,9 +142,13 @@ function summarise(samples) {
   };
 }
 
-function throughput(totalBytes, milliseconds) {
+// MiB/s, one decimal from 1 MiB/s up and two significant digits below, so that a
+// small profile on a slow disk (16 KiB staged with fsync in more than 0.3 s, seen on
+// Windows CI) is reported as the small positive value it is, not rounded to 0.
+export function throughput(totalBytes, milliseconds) {
   if (!milliseconds) return null;
-  return Math.round((totalBytes / MiB) / (milliseconds / 1000) * 10) / 10;
+  const value = (totalBytes / MiB) / (milliseconds / 1000);
+  return value >= 1 ? Math.round(value * 10) / 10 : Number(value.toPrecision(2));
 }
 
 // ------------------------------------------------------------------ one profile
