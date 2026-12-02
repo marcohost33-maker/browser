@@ -1,6 +1,6 @@
 # `browser` — Implementation Status
 
-- Updated: 2026-11-16
+- Updated: 2026-12-02
 - Repository: `marcohost33-maker/browser`
 - Product: standalone native, offline-capable web-application runtime
 - Delivery: T1 owner-controlled → T2 curated third-party → T3 arbitrary foreign content
@@ -147,7 +147,16 @@ capability approval, secure updates, safe extraction or runtime isolation.
   `durable_rename` sequence (file sync under the new name, then directory sync), so
   a platform without directory flush still gets a barrier and reports which one held;
 - fail-closed recovery that re-establishes durability barriers and never switches
-  versions on its own; streamed verification; root-ownership check;
+  versions on its own; streamed verification;
+- store trust boundary on every open (2026-12-02): the SEI CERT FIO15-C "secure
+  directory" rule for the store root and every directory above it (owner, no
+  group/other write, sticky-bit exception for ancestors only, checked from the
+  file-system root down, canonical path adopted). Before, only a world-writable root
+  and a foreign owner were refused, so a group-writable root or a parent directory in
+  which another account can rename entries was accepted. Implemented independently
+  of the TUF client's rule and compared with it over every type/owner/mode
+  combination (655,360 comparisons, 0 disagreements); Windows ACLs and POSIX ACLs
+  are not inspected;
 - two serving primitives: `readResource` (small resources, bytes re-hashed) and
   `openResource` (large resources: whole-object verification through one handle,
   then a chunked stream from that same handle); validated version records are cached
@@ -160,7 +169,7 @@ capability approval, secure updates, safe extraction or runtime isolation.
   in three platform variants (POSIX, NTFS journal hypothesis, no barrier):
   58,078/58,078 crash cases consistent, 0 durability violations, 4/4 negative
   controls detected, 312/312 real-filesystem process crashes on Linux;
-- 19/19 control mutations killed; evidence report bound to exact source digests;
+- 28/28 control mutations killed; evidence report bound to exact source digests;
 - `activation-store-ci` workflow: tests, platform probe and the real-filesystem
   process-crash matrix on Windows and macOS (advisory, path-filtered).
 

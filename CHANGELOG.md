@@ -60,6 +60,25 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Security
 
+- Activation-Store, Kontogrenze des Store-Orts (2026-12-02; offener Punkt aus
+  `todo/` vom 2026-11-03). Bisher lehnte der Store nur einen weltbeschreibbaren
+  oder fremden Root ab. Ein gruppenbeschreibbarer Root und ein Elternverzeichnis,
+  in dem ein anderes Konto Eintraege umbenennen kann, wurden angenommen: wer dort
+  schreiben darf, kann den ganzen Store wegschieben und einen eigenen an seine
+  Stelle setzen. Jetzt gilt bei jedem Oeffnen, vor dem ersten Lesen oder Schreiben,
+  die "secure directory"-Regel nach SEI CERT FIO15-C wie im TUF-Client: Root
+  gehoert dem laufenden (effektiven) Konto und ist nicht gruppen-/weltbeschreibbar;
+  jeder Vorfahre gehoert diesem Konto oder dem Superuser und ist nur mit Sticky-Bit
+  gruppen-/weltbeschreibbar; geprueft wird von der Dateisystemwurzel abwaerts, danach
+  arbeitet der Store auf dem kanonischen Pfad. `currentUserId` ist jetzt die
+  effektive uid. **Evidenz:** `tests/activation/trust-boundary.test.js` (9 Tests,
+  auch als unprivilegiertes Konto gruen); die Regel ist unabhaengig vom TUF-Client
+  implementiert und stimmt ueber alle Typ/Eigentuemer/Modus-Kombinationen mit ihm
+  ueberein (655'360 Vergleiche, 0 Abweichungen); 10 neue Mutanten, 28/28 getoetet;
+  Crash-Matrix-Report neu erzeugt und an die geaenderten Quellen gebunden
+  (58'078/58'078 konsistent, 4/4 Negativkontrollen, 312/312 reale Prozess-Crashes
+  ueber alle acht Szenarien, Linux, lokal). **Grenzen:** Windows- und POSIX-ACLs werden
+  nicht geprueft; die Regel gilt beim Oeffnen, nicht fortlaufend.
 - TUF-Client-Spike, `download` und Target-Cache (2026-11-16; offener Punkt aus
   `todo/` vom 2026-11-10). Zuerst gemessen, dann behoben:
   1. **Kill-Matrix fuer `download`:** `tests/tuf/tuf-client-download-kill.test.js`

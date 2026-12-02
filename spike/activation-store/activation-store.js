@@ -505,6 +505,52 @@ function defaultRandomHex() {
   return randomBytes(16).toString('hex');
 }
 
+// ------------------------------------------------------------- store trust boundary
+//
+// The "secure directory" rule of SEI CERT FIO15-C (the idea behind OpenSSH
+// StrictModes), in the form the TUF client spike already enforces for its trusted
+// metadata (spike/tuf-offline-metadata/client/client-core.mjs). The two
+// implementations are independent on purpose and are compared decision by decision
+// over every type/owner/mode combination in tests/activation/trust-boundary.test.js.
+//
+// - The store root is a real directory, belongs to the running (effective) account
+//   and is not writable by group or others.
+// - Every directory above it, up to the file-system root, belongs to that account or
+//   to the superuser, and nobody else can rename or replace entries in it:
+//   group/other write is accepted only together with the sticky bit (as on /tmp),
+//   which limits renaming and deleting an entry to its owner.
+//
+// `stat` is the adapter's lstat result ({ type, mode, uid }). An unknown account
+// (`uid: null`) or unknown mode bits disable only the check that needs them.
+
+const STICKY_BIT = 0o1000;
+const GROUP_OR_OTHER_WRITE = 0o022;
+
+function modeBits(stat) {
+  return typeof stat.mode === 'number' ? stat.mode & 0o7777 : undefined;
+}
+
+export function storeRootProblem(stat, { uid, posix }) {
+  if (stat.type !== 'dir') return 'is not a real directory';
+  if (uid !== null && typeof stat.uid === 'number' && stat.uid !== uid) return 'is owned by another account';
+  if (posix && typeof stat.mode === 'number' && (stat.mode & GROUP_OR_OTHER_WRITE) !== 0) {
+    return 'is writable by group or others';
+  }
+  return null;
+}
+
+export function storeAncestorProblem(stat, { uid, posix }) {
+  if (stat.type !== 'dir') return 'is not a directory';
+  if (!posix) return null;
+  if (uid !== null && typeof stat.uid === 'number' && stat.uid !== uid && stat.uid !== 0) {
+    return 'is owned by another account';
+  }
+  if (typeof stat.mode === 'number' && (stat.mode & GROUP_OR_OTHER_WRITE) !== 0 && (stat.mode & STICKY_BIT) === 0) {
+    return 'is writable by group or others without the sticky bit';
+  }
+  return null;
+}
+
 // `processProbe` and `randomHex` exist for deterministic harnesses. `randomHex` must
 // return a fresh 32-character lowercase hex string on every call (temporary and lock
 // names); production callers keep the cryptographic default.
@@ -594,10 +640,61 @@ export class ActivationStore {
     }
   }
 
+  // The trust boundary of the store location (README, "Threat boundary"). Runs before
+  // the first write and before a byte is read, and replaces `this.root` by its
+  // canonical form so that a link among the ancestors cannot be re-pointed between
+  // check and use.
+  async _enforceTrustBoundary(rootStat) {
+    const boundary = {
+      uid: typeof this.io.currentUserId === 'number' ? this.io.currentUserId : null,
+      posix: this.io.platform !== 'win32',
+    };
+    if (rootStat !== null) {
+      const problem = storeRootProblem(rootStat, boundary);
+      if (problem !== null) {
+        fail('STORE_ROOT_INVALID', `store root ${problem}`, { type: rootStat.type, uid: rootStat.uid, mode: modeBits(rootStat) });
+      }
+    }
+    // Windows has no POSIX owner or mode bits (ACLs are not inspected, a documented
+    // gap); an adapter without realpath (the crash-matrix model) has no ancestors.
+    if (!boundary.posix || typeof this.io.realpath !== 'function') return;
+
+    let parent;
+    try {
+      parent = await this.io.realpath(this.io.dirname(this.root));
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR'].includes(ioErrorCode(error))) {
+        fail('STORE_ROOT_INVALID', 'the parent of the store root does not exist', { root: this.root });
+      }
+      throw error;
+    }
+    const chain = [];
+    for (let directory = parent; ; directory = this.io.dirname(directory)) {
+      chain.unshift(directory);
+      if (this.io.dirname(directory) === directory) break;
+    }
+    // From the file-system root down to the parent (SEI CERT FIO15-C): once a prefix
+    // is secure, no other account can replace what lies below it while the rest of
+    // the path is still being checked.
+    for (const directory of chain) {
+      const stat = await this.io.lstat(directory);
+      const problem = stat === null ? 'disappeared during the check' : storeAncestorProblem(stat, boundary);
+      if (problem !== null) {
+        fail('STORE_ROOT_INVALID', `ancestor directory of the store root ${problem}`, {
+          path: directory,
+          uid: stat?.uid,
+          mode: stat === null ? undefined : modeBits(stat),
+        });
+      }
+    }
+    this.root = this.io.join(parent, this.io.basename(this.root));
+  }
+
   async _open(create) {
     const rootStat = await this.io.lstat(this.root);
+    if (rootStat === null && !create) fail('STORE_NOT_INITIALIZED', 'store root does not exist', { root: this.root });
+    await this._enforceTrustBoundary(rootStat);
     if (rootStat === null) {
-      if (!create) fail('STORE_NOT_INITIALIZED', 'store root does not exist', { root: this.root });
       try {
         await this.io.mkdir(this.root, DIRECTORY_MODE);
       } catch (error) {
@@ -606,15 +703,6 @@ export class ActivationStore {
         }
         throw error;
       }
-    } else if (rootStat.type !== 'dir') {
-      fail('STORE_ROOT_INVALID', 'store root must be a real directory, not a link or file', { type: rootStat.type });
-    } else if (this.io.platform !== 'win32' && typeof rootStat.mode === 'number' && (rootStat.mode & 0o002) !== 0) {
-      fail('STORE_ROOT_INVALID', 'store root must not be world-writable');
-    } else if (typeof rootStat.uid === 'number' && typeof this.io.currentUserId === 'number'
-        && rootStat.uid !== this.io.currentUserId) {
-      // The account boundary is the trust boundary: a root owned by another account
-      // is that account's directory, whatever its mode bits say today.
-      fail('STORE_ROOT_INVALID', 'store root is owned by another user', { uid: rootStat.uid });
     }
 
     const markerPath = this.path('STORE');

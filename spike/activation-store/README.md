@@ -218,15 +218,18 @@ object-directory barriers was measured the same way: with that control removed, 
 
 ### Mutation testing
 
-[`harness/mutation-check.mjs`](harness/mutation-check.mjs) reverts nineteen controls
-one at a time; every mutation makes at least one focused test fail (19/19 killed):
+[`harness/mutation-check.mjs`](harness/mutation-check.mjs) reverts 28 controls
+one at a time; every mutation makes at least one focused test fail (28/28 killed):
 last-good root removed from collection, object-directory fsync, file fsync,
 compare-and-swap, idempotent no-op, forbidden-key check, directory-name collisions,
 live-lock protection, "no collection with an invalid root", commit-directory fsync,
 post-rename file fsync, commit-side object-directory barriers, recovery barriers,
-the streamed verification hash, the streamed-read digest check, root-ownership
-check, layout-damage refusal, the per-read content hash and the refusal to
-initialise over foreign content. The tool restores the source byte for byte and
+the streamed verification hash, the streamed-read digest check, layout-damage
+refusal, the per-read content hash, the refusal to initialise over foreign content
+and ten mutations of the store trust boundary (root ownership, group write on the
+root, the ancestor walk, the sticky-bit exception in both directions, ancestor
+ownership and the superuser exemption, root-to-leaf order, a vanished ancestor and
+the adoption of the canonical path). The tool restores the source byte for byte and
 fails when a mutation no longer applies, so the list has to follow the code.
 
 ### Latency and memory (ADR-007a section 9)
@@ -384,8 +387,8 @@ PostgreSQL `durable_rename()` source on 2026-09-29:
 - macOS `FileHandle.sync()` uses `F_FULLFSYNC`, falling back to `F_BARRIERFSYNC`,
   then `fsync`.
 - POSIX exclusive create uses `O_CREAT|O_EXCL|O_NOFOLLOW`; with `O_CREAT|O_EXCL` an
-  existing symbolic link is never followed. A store root owned by another account is
-  refused (`STORE_ROOT_INVALID`), as is a world-writable or linked root.
+  existing symbolic link is never followed. The store location must be a secure
+  directory (see "Threat boundary"); anything else is `STORE_ROOT_INVALID`.
 - [`harness/platform-probe.mjs`](harness/platform-probe.mjs) records what a platform's
   adapter actually offers; the `activation-store-ci` workflow runs it together with
   the tests and the real-filesystem crash matrix on Windows and macOS. Measured on
@@ -410,7 +413,32 @@ not attacker resistance).
 Out of scope: an attacker running as the same operating-system user, who can rewrite
 any file, including a concurrent swap of the fixed store directories. For T1 the
 account boundary is the trust boundary, which is why a root owned by another account
-is refused rather than trusted on its mode bits. A torn or tampered `state/CURRENT`
+is refused rather than trusted on its mode bits.
+
+The boundary is enforced on every open, before the first read or write, as the
+"secure directory" rule of SEI CERT FIO15-C (the idea behind OpenSSH `StrictModes`),
+the same rule the TUF client spike applies to its trusted metadata:
+
+- the store root is a real directory, belongs to the running (effective) account and
+  is not writable by group or others;
+- every directory above it, up to the file-system root, belongs to that account or
+  to the superuser, and group/other write is accepted only together with the sticky
+  bit (as on `/tmp`), which limits renaming and deleting an entry to its owner.
+  Without this, whoever can write a directory above the store can rename the store
+  away and put another one in its place, whatever the root's own mode says;
+- the directories are checked from the file-system root down, and the store then
+  works on the canonical path, so a link among the ancestors cannot be re-pointed
+  between check and use.
+
+The rule is implemented here independently of the TUF client and compared with it
+decision by decision over every type, owner and mode combination (655,360
+comparisons, `tests/activation/trust-boundary.test.js`). Limits: Windows has no POSIX
+owner or mode bits, so only the type rule applies there and ACLs are not inspected;
+POSIX ACLs and other extended permissions are not inspected either; the directories
+inside the store are created `0700` and are not re-checked on open (the same-account
+attacker above); and the rule is evaluated at open, not continuously.
+
+A torn or tampered `state/CURRENT`
 is reported (`COMMIT_INVALID`) and never repaired automatically: the previous commit
 record is gone after the rename by design, and inventing one would turn corruption
 detection into a version switch. Recovering such a store is an operator action (an

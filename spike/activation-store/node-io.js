@@ -68,8 +68,17 @@ export function createNodeIo({ platform = process.platform } = {}) {
     join: path.join,
     resolve: path.resolve,
     dirname: path.dirname,
-    // Numeric owner of this process on POSIX; null where the platform has no uid.
-    currentUserId: typeof process.getuid === 'function' ? process.getuid() : null,
+    basename: path.basename,
+    // Numeric owner of what this process creates on POSIX (its EFFECTIVE uid); null
+    // where the platform has no uid.
+    currentUserId: typeof process.geteuid === 'function'
+      ? process.geteuid()
+      : (typeof process.getuid === 'function' ? process.getuid() : null),
+
+    // Canonical path with every symbolic link resolved (store trust boundary).
+    realpath(target) {
+      return fsp.realpath(target);
+    },
 
     async lstat(target) {
       try {

@@ -21,6 +21,7 @@ const repository = path.resolve(here, '..', '..', '..');
 const source = path.join(here, '..', 'activation-store.js');
 const storeTests = 'tests/activation/activation-store.test.js';
 const matrixTests = 'tests/activation/crash-matrix.test.js';
+const boundaryTests = 'tests/activation/trust-boundary.test.js';
 
 export const MUTATIONS = Object.freeze([
   {
@@ -130,10 +131,73 @@ export const MUTATIONS = Object.freeze([
   },
   {
     name: 'root ownership is not checked',
-    from: '        && rootStat.uid !== this.io.currentUserId) {',
-    to: '        && false) {',
+    from: "if (uid !== null && typeof stat.uid === 'number' && stat.uid !== uid) return 'is owned by another account';",
+    to: "if (false) return 'is owned by another account';",
     test: storeTests,
     pattern: 'owned by another account',
+  },
+  {
+    name: 'root rule falls back to world-writable only (group write accepted)',
+    from: "(stat.mode & GROUP_OR_OTHER_WRITE) !== 0) {\n    return 'is writable by group or others';",
+    to: "(stat.mode & 0o002) !== 0) {\n    return 'is writable by group or others';",
+    test: boundaryTests,
+    pattern: 'writable by group or others is refused',
+  },
+  {
+    name: 'directories above the root are not checked',
+    from: 'for (const directory of chain) {',
+    to: 'for (const directory of []) {',
+    test: boundaryTests,
+    pattern: 'above the store root',
+  },
+  {
+    name: 'group/other-writable ancestors are accepted without the sticky bit',
+    from: '(stat.mode & GROUP_OR_OTHER_WRITE) !== 0 && (stat.mode & STICKY_BIT) === 0) {',
+    to: 'false) {',
+    test: boundaryTests,
+    pattern: 'above the store root',
+  },
+  {
+    name: 'the sticky bit no longer excuses a shared ancestor',
+    from: '(stat.mode & GROUP_OR_OTHER_WRITE) !== 0 && (stat.mode & STICKY_BIT) === 0) {',
+    to: '(stat.mode & GROUP_OR_OTHER_WRITE) !== 0) {',
+    test: boundaryTests,
+    pattern: 'above the store root',
+  },
+  {
+    name: 'ancestor ownership is not checked',
+    from: 'stat.uid !== uid && stat.uid !== 0) {',
+    to: 'false) {',
+    test: boundaryTests,
+    pattern: 'ancestor owned by another account',
+  },
+  {
+    name: 'a superuser-owned ancestor is refused',
+    from: 'stat.uid !== uid && stat.uid !== 0) {',
+    to: 'stat.uid !== uid) {',
+    test: boundaryTests,
+    pattern: 'ancestor owned by another account',
+  },
+  {
+    name: 'ancestors are checked leaf to root',
+    from: 'chain.unshift(directory);',
+    to: 'chain.push(directory);',
+    test: boundaryTests,
+    pattern: 'from the file-system root down',
+  },
+  {
+    name: 'a vanished ancestor is skipped',
+    from: "const problem = stat === null ? 'disappeared during the check' : storeAncestorProblem(stat, boundary);",
+    to: 'const problem = stat === null ? null : storeAncestorProblem(stat, boundary);',
+    test: boundaryTests,
+    pattern: 'from the file-system root down',
+  },
+  {
+    name: 'the canonical root path is not adopted',
+    from: 'this.root = this.io.join(parent, this.io.basename(this.root));',
+    to: '',
+    test: boundaryTests,
+    pattern: 'link among the ancestors',
   },
   {
     name: 'missing store directories are recreated',

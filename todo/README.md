@@ -7,10 +7,10 @@ Massgeblich fuer Entscheide bleiben GitHub-Issues und ADRs; diese Liste ordnet n
 
 | Datum | Thema | Prio | Status |
 |-------|-------|------|--------|
-| 2026-11-03 | Unabhaengige (modellfremde) Runde auf dem Kopf von PR #64 (#55/#56/#57 + P2-BR59-01 + C5 + C6 + Vorfahren-Regel); erst danach Merge | P1 | offen |
-| 2026-11-03 | Nach Merge des Konsolidierungs-PR die Drafts #58 und #59 als ersetzt schliessen (Owner) | P2 | offen |
+| 2026-11-03 | Unabhaengige (modellfremde) Runde auf dem Kopf von PR #64 (#55/#56/#57 + P2-BR59-01 + C5 + C6 + Vorfahren-Regel) | P1 | ueberholt 2026-11-21: #64 ungemergt geschlossen, sein Inhalt kam ueber #66/#67 nach `main`; die modellfremde Runde gilt jetzt dem Stand auf `main` (Zeile vom 2026-12-02) |
+| 2026-11-03 | Drafts #58 und #59 als ersetzt schliessen und die Issues #55/#56/#57 schliessen: ihr Inhalt liegt seit #67 (`6bcb836`, 2026-11-21) auf `main` (Owner) | P2 | offen |
 | 2026-11-03 | Draft #49 (POUF auf TUF 1.0.36) auf v1.0.37 (2026-10-08) nachziehen oder begruenden; Delta per Spec-Quelldiff verifiziert: nur §5.6.7.1 Delegationspfad (PR #327), 1.0.35 -> 1.0.36 redaktionell | P2 | offen |
-| 2026-11-03 | Activation-Store an dieselbe Regel angleichen: heute nur Weltschreibrecht (`0o002`) am Store-Root, kein Gruppenbit, keine Vorfahren (CERT FIO15-C); Regel ggf. als gemeinsames Modul | P2 | offen |
+| 2026-11-03 | Activation-Store an dieselbe Regel angleichen: Gruppenbit und Vorfahren (CERT FIO15-C) | P2 | erledigt 2026-12-02 (eigene Implementierung statt gemeinsamem Modul, dafuer vollstaendiger Entscheidungsvergleich mit dem TUF-Client: 655'360 Vergleiche, 0 Abweichungen; 10 neue Mutanten, 28/28 getoetet; `tests/activation/trust-boundary.test.js`) |
 | 2026-11-03 | Extern verankerter monotoner Backstop fuer den TUF-Vertrauenszustand (Spec-Issue #107): Optionen signiertes Image, TPM-NV-Zaehler, OS-geschuetzter Speicher bewerten | P2 | offen |
 | 2026-11-03 | Windows: ACL-Pruefung des Metadatenverzeichnisses (heute nur Link/Typ-Regel) | P2 | offen |
 | 2026-11-04 | R46: POSIX-Zweige des Einmal-Lesens (Link, FIFO, Rechte am Deskriptor, Ersetzen nach dem Lesen) laufen nur im CI (ubuntu); Beleg: Lauf 42798074801 (#66, `ubuntu-latest`, ohne Root), alle gruen | P1 | erledigt 2026-11-10 |
@@ -26,10 +26,14 @@ Massgeblich fuer Entscheide bleiben GitHub-Issues und ADRs; diese Liste ordnet n
 | 2026-11-16 | Kill-Matrix fuer die Update-Activation-Kopplung #61 (haengt an deren HOLD) | P2 | blockiert |
 | 2026-11-16 | `download` mit mehreren Targets in einem Aufruf: Kill zwischen zwei Targets (heute nur ein Target je Matrix-Lauf) | P3 | offen |
 | 2026-11-16 | Stromausfall-Modell auf mehrere Verzeichnisse erweitern (Anlegen neuer Target-Verzeichnisse; heute nur per Spur-Pruefung der Verzeichnis-Syncs belegt) | P3 | offen |
-| 2026-11-16 | #64 wurde am 2026-11-16 mit `main` (`8bc0ef5`) zusammengefuehrt und neu getestet (492 Tests, 0 Fehler); CI-Lauf auf dem Merge-Objekt und modellfremde Runde bleiben Voraussetzung fuer den Merge (R8-Roadmap 007acc2) | P1 | offen |
-| 2026-11-10 | Zweite Sicherheitsrunde (modellfremd) auf dem Kopf mit BR64-02/BR64-04, danach Merge-Entscheid #64 (Owner) | P1 | offen |
+| 2026-11-16 | #64 mit `main` (`8bc0ef5`) zusammengefuehrt und neu getestet | P1 | erledigt 2026-11-21 (als #67 gemergt, `6bcb836`; #64 selbst ungemergt geschlossen) |
+| 2026-11-10 | Zweite Sicherheitsrunde (modellfremd) auf dem Kopf mit BR64-02/BR64-04 | P1 | ueberholt 2026-11-21 (Merge ueber #66/#67 erfolgt; Runde auf `main` siehe Zeile vom 2026-12-02) |
 | 2026-11-03 | #53/#54 Always-run Exact-Head-Merge-Gate: Draft seit 2026-09-30, gegen aktuellen `main` neu bewerten | P1 | offen |
 | 2026-11-03 | #61 Update-Activation-Kopplung: HOLD, bis T1-Umfang, Format, Publisher und Key-Trust entschieden sind (Audit 2026-10-16) | P1 | blockiert |
 | 2026-11-03 | #14 Produkt-Discovery und #30 Akquisitionsmodi: Owner-Entscheide, kritischer Pfad M1 | P0 | Owner |
+| 2026-12-02 | Modellfremde Sicherheitsrunde auf `main` nachholen: der TUF-Client-Stand aus #66/#67 und die Store-Kontogrenze (dieser PR) wurden ohne Cross-Family-Review gemergt bzw. vorgelegt | P1 | offen |
+| 2026-12-02 | TUF-Client prueft die Vorfahren vom Blatt zur Wurzel; FIO15-C empfiehlt Wurzel zum Blatt (der Activation-Store macht es so). Unter der Kontogrenze gleichwertig (kein fremdes Konto kann einen unsicheren Vorfahren sicher aussehen lassen), aber die Begruendung steht nirgends und ist nicht getestet: angleichen oder im Threat-Model begruenden | P3 | offen |
+| 2026-12-02 | Store-Kontogrenze: Verzeichnisse IM Store (`objects/`, `state/`, ...) werden beim Oeffnen nicht erneut auf Eigentuemer/Modus geprueft (nur Typ); bewerten, ob das fuer T1 noetig ist | P3 | offen |
+| 2026-12-02 | Windows-ACL-Pruefung gilt jetzt fuer beide Spikes (TUF-Metadatenverzeichnis und Store-Root); eine gemeinsame Loesung suchen, sobald die native Laufzeit (#23) feststeht | P2 | offen |
 
 > Hinweis: Erledigtes nach `archiv/` verschieben oder abhaken.
