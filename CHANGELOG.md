@@ -58,6 +58,14 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   modelliert, nicht gemessen), realer Stromausfall-Drill, Messung auf Zielhardware
   statt Hosted-Runnern, Installer-Anbindung nach dem D4-Containerentscheid.
 
+### Fixed
+
+- Activation-Store-Benchmark (2026-12-02): Der Durchsatz wurde auf 0,1 MiB/s
+  gerundet; das Smoke-Profil (16 KiB) ergab damit 0, sobald das Staging mit fsync
+  laenger als ~0,31 s dauerte (Windows-CI an `c4d35dc`, Test
+  `throughputMiBps.stage > 0` rot). Jetzt ab 1 MiB/s eine Dezimale, darunter zwei
+  signifikante Stellen; Einheitentest in `tests/activation/bench.test.js`.
+
 ### Security
 
 - Activation-Store, Kontogrenze des Store-Orts (2026-12-02; offener Punkt aus
