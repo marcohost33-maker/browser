@@ -122,8 +122,9 @@ async function install(store, n) {
   return versionId;
 }
 
-const rejectsWith = (code) => (error) => {
+const rejectsWith = (code, pattern = undefined) => (error) => {
   assert.equal(error?.code, code, `expected ${code}, got ${error?.code}: ${error?.message}`);
+  if (pattern !== undefined) assert.match(error.message, pattern);
   return true;
 };
 
@@ -931,9 +932,19 @@ test('serving reads the version record once per process and forgets it once the 
 test('a store root owned by another account is refused', { skip: !POSIX }, async (t) => {
   const { root } = await freshStore(t);
   const io = createNodeIo();
-  const foreign = { ...io, currentUserId: io.currentUserId + 1 };
-  await assert.rejects(reopen(root, { io: foreign }), rejectsWith('STORE_ROOT_INVALID'));
-  await reopen(root, { io: { ...io, currentUserId: null } }, 'an unknown account is not a mismatch');
+  // Only the root appears foreign. Changing `currentUserId` instead would make the
+  // (own) workspace above the root foreign as well whenever the suite does not run
+  // as the superuser, and the ancestor rule would refuse first: the root's own
+  // owner check would then go untested (found by the mutation check in CI).
+  const rootOwnedByStranger = {
+    ...io,
+    async lstat(target) {
+      const stat = await io.lstat(target);
+      return stat !== null && target === root ? { ...stat, uid: io.currentUserId + 4242 } : stat;
+    },
+  };
+  await assert.rejects(reopen(root, { io: rootOwnedByStranger }), rejectsWith('STORE_ROOT_INVALID', /store root is owned by another account/));
+  await reopen(root, { io: { ...rootOwnedByStranger, currentUserId: null } }, 'an unknown account is not a mismatch');
 });
 
 test('resource reads fail closed for unknown keys, no activation and invalid keys', async (t) => {
