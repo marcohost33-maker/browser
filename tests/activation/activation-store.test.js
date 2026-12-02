@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   symlink,
@@ -39,7 +40,9 @@ function probe(pid, alive = [pid], hostname = HOST) {
 }
 
 async function workspace(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'activation-store-test-'));
+  // Canonical: the store adopts the canonical root path, and several tests match
+  // the adapter's paths against their own (macOS: /var is a link to /private/var).
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'activation-store-test-')));
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }

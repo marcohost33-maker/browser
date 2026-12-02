@@ -11,6 +11,7 @@ Ablage: `pr_nr/PR/<slug>.md` bzw. `pr_nr/NR/<slug>.md`.
 
 | Datum | Typ | Slug | Kurz | Root-Cause / Nutzen |
 |-------|-----|------|------|---------------------|
+| 2026-12-02 | NR | [`canonical-path-breaks-path-matching-tests`](NR/canonical-path-breaks-path-matching-tests.md) | Zwei Store-Tests fielen nur unter macOS, nachdem der Store den kanonischen Pfad uebernahm | Tests verglichen Adapter-Pfade mit nicht kanonischem `root` (`/var` -> `/private/var`); lokal mit verlinktem `TMPDIR` reproduzierbar |
 | 2026-12-02 | PR | [`exhaustive-rule-differential`](PR/exhaustive-rule-differential.md) | Kontogrenze des Activation-Store unabhaengig vom TUF-Client implementiert und ueber den ganzen Eingaberaum verglichen (655'360 Vergleiche) | Kein gemeinsamer Fehler, keine fremde Evidenz entwertet; kleiner Eingaberaum erlaubt "alle" statt Stichprobe |
 | 2026-12-02 | NR | [`suite-as-superuser-hides-ownership-mutant`](NR/suite-as-superuser-hides-ownership-mutant.md) | Mutant der Superuser-Ausnahme ueberlebte, weil die Suite als uid 0 lief (27/28) | "Mein Konto" und "Superuser" waren derselbe Fall; Test spielt jetzt ein gewoehnliches Konto ueber den Adapter |
 | 2026-11-16 | NR | [`agreeing-rejections-for-the-wrong-reason`](NR/agreeing-rejections-for-the-wrong-reason.md) | Neue Rollback-Faelle: python-tuf "lehnte ab" mit `RuntimeError` (API-Bedienfehler des Orakel-Skripts), der Vergleich meldete PASS | Vergleich pruefte Entscheidung statt Grund; jetzt Accept-Kontrolle je Gruppe, erwartete Fehlerklasse, Bedienfehler-Klassen nie gueltig |
