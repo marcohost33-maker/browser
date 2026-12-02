@@ -2,11 +2,12 @@
 //
 // Two kinds of evidence:
 // 1. a differential over every type/owner/mode combination against the independent
-//    implementation of the same rule in the TUF client spike;
-// 2. real-filesystem cases for the store root and the directories above it.
+//    implementation of the same rules in the TUF client spike;
+// 2. real-filesystem cases for the store root, the directories above it and the
+//    entries inside it, including races simulated through the adapter.
 
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -14,6 +15,7 @@ import test from 'node:test';
 import {
   openActivationStore,
   storeAncestorProblem,
+  storeEntryProblem,
   storeRootProblem,
 } from '../../spike/activation-store/activation-store.js';
 import { createNodeIo } from '../../spike/activation-store/node-io.js';
@@ -68,21 +70,16 @@ test('both secure-directory implementations decide identically over every type, 
           for (const uid of new Set([account, 0, 1001])) {
             for (let mode = 0; mode <= 0o7777; mode += 1) {
               const stat = { type, uid, mode };
-              const root = storeRootProblem(stat, boundary);
-              const ancestor = storeAncestorProblem(stat, boundary);
-              assert.equal(
-                root,
-                trustedStateEntryProblem(asNodeStats(stat), { directory: true, ...boundary }),
-                `root rule differs for ${JSON.stringify({ stat, boundary })}`,
-              );
-              assert.equal(
-                ancestor,
-                ancestorDirectoryProblem(asNodeStats(stat), boundary),
-                `ancestor rule differs for ${JSON.stringify({ stat, boundary })}`,
-              );
-              compared += 2;
-              if (root === null) accepted += 1; else refused += 1;
-              if (ancestor === null) accepted += 1; else refused += 1;
+              const verdicts = [
+                ['root', storeRootProblem(stat, boundary), trustedStateEntryProblem(asNodeStats(stat), { directory: true, ...boundary })],
+                ['file', storeEntryProblem(stat, { directory: false, ...boundary }), trustedStateEntryProblem(asNodeStats(stat), { directory: false, ...boundary })],
+                ['ancestor', storeAncestorProblem(stat, boundary), ancestorDirectoryProblem(asNodeStats(stat), boundary)],
+              ];
+              for (const [rule, store, client] of verdicts) {
+                assert.equal(store, client, `${rule} rule differs for ${JSON.stringify({ stat, boundary })}`);
+                compared += 1;
+                if (store === null) accepted += 1; else refused += 1;
+              }
             }
           }
         }
@@ -91,8 +88,8 @@ test('both secure-directory implementations decide identically over every type, 
   }
   // A differential that only ever saw one verdict would prove nothing.
   // accounts 1000 (three owners) and 0 (two), two boundary uids, POSIX or not,
-  // four types, 4096 modes, two rules.
-  assert.equal(compared, (3 + 2) * 2 * 2 * 4 * 4096 * 2);
+  // four types, 4096 modes, three rules (root, file entry, ancestor).
+  assert.equal(compared, (3 + 2) * 2 * 2 * 4 * 4096 * 3);
   assert.ok(accepted > 10_000 && refused > 10_000, `${accepted} accepted, ${refused} refused`);
 });
 
@@ -115,6 +112,15 @@ test('the rule itself: owner, group/other write and the sticky bit', () => {
   assert.match(storeAncestorProblem(dir(0, 0o775), me), /without the sticky bit/);
   assert.match(storeAncestorProblem(dir(1001, 0o755), me), /another account/);
   assert.match(storeAncestorProblem({ type: 'file', uid: 0, mode: 0o644 }, me), /not a directory/);
+
+  const file = (uid, mode, type = 'file') => ({ type, uid, mode });
+  const entry = { ...me, directory: false };
+  assert.equal(storeEntryProblem(file(1000, 0o600), entry), null);
+  assert.equal(storeEntryProblem(file(1000, 0o644), entry), null);
+  assert.match(storeEntryProblem(file(1000, 0o620), entry), /writable by group or others/);
+  assert.match(storeEntryProblem(file(0, 0o600), entry), /another account/);
+  assert.match(storeEntryProblem(file(1000, 0o600, 'dir'), entry), /not a regular file/);
+  assert.match(storeEntryProblem(file(1000, 0o600, 'symlink'), entry), /not a regular file/);
 
   // Unknown account or unknown mode bits switch off only the check that needs them.
   assert.equal(storeRootProblem(dir(1001, 0o700), { uid: null, posix: true }), null);
@@ -260,15 +266,117 @@ test('a link among the ancestors is resolved once; the store then uses the canon
   await assert.rejects(open(join(directory, 'store-link')), rejectsWith('STORE_ROOT_INVALID', /not a real directory/));
 });
 
-test('an adapter without realpath (the crash-matrix model) keeps the root rule and skips ancestors', { skip: !POSIX }, async (t) => {
+test('a POSIX adapter without realpath is refused; only the crash-matrix model skips the ancestors', { skip: !POSIX }, async (t) => {
   const directory = await workspace(t);
   const root = join(directory, 'store');
-  await open(root, { create: true });
   const { realpath: omitted, ...io } = createNodeIo();
   assert.equal(typeof omitted, 'function');
 
+  // Fail closed: without canonicalisation the ancestors cannot be shown to be secure.
+  await assert.rejects(open(root, { io, create: true }), rejectsWith('INVALID_ARGUMENT', /realpath/));
+  assert.deepEqual(await readdir(directory), [], 'nothing is created');
+  await open(root, { create: true });
+  await assert.rejects(open(root, { io }), rejectsWith('INVALID_ARGUMENT', /realpath/));
+
+  // The in-memory model has no directories above its root; it keeps the root rule.
+  const model = { ...io, platform: 'model' };
   await chmod(directory, 0o770);
-  await open(root, { io });
+  await open(root, { io: model });
   await chmod(root, 0o770);
-  await assert.rejects(open(root, { io }), rejectsWith('STORE_ROOT_INVALID', /writable by group or others/));
+  await assert.rejects(open(root, { io: model }), rejectsWith('STORE_ROOT_INVALID', /writable by group or others/));
+});
+
+test('the root rule is judged on the canonical path, not on the requested one', { skip: !POSIX }, async (t) => {
+  const directory = await workspace(t);
+  const good = join(directory, 'good');
+  const bad = join(directory, 'bad');
+  await mkdir(good, { mode: 0o700 });
+  await mkdir(bad, { mode: 0o700 });
+  await open(join(good, 'store'), { create: true });
+  await open(join(bad, 'store'), { create: true });
+  await chmod(join(bad, 'store'), 0o770);
+  const link = join(directory, 'link');
+  await symlink(good, link);
+
+  // The link is re-pointed between the first look at the requested path and its
+  // canonicalisation: the requested path showed a secure root, the canonical one
+  // that all further IO would use is not.
+  const io = createNodeIo();
+  const racing = {
+    ...io,
+    async realpath(target) {
+      await rm(link);
+      await symlink(bad, link);
+      return io.realpath(target);
+    },
+  };
+  await assert.rejects(open(join(link, 'store'), { io: racing }), rejectsWith('STORE_ROOT_INVALID', /store root is writable/));
+});
+
+test('a root that appears between the check and mkdir is judged by what is there afterwards', { skip: !POSIX }, async (t) => {
+  const directory = await workspace(t);
+  const root = join(directory, 'store');
+  const decoy = join(directory, 'decoy');
+  await mkdir(decoy, { mode: 0o700 });
+
+  // mkdir reports an existing name as "nothing to do". In a sticky parent such as
+  // /tmp another account can plant the root (here: a link) in that window.
+  const io = createNodeIo();
+  const planting = {
+    ...io,
+    async mkdir(target, mode) {
+      if (target === root) await symlink(decoy, root);
+      return io.mkdir(target, mode);
+    },
+  };
+  await assert.rejects(open(root, { io: planting, create: true }), rejectsWith('STORE_ROOT_INVALID', /not a real directory/));
+  assert.deepEqual(await readdir(decoy), [], 'nothing was written through the planted link');
+});
+
+test('entries inside the store follow the same rule as the root', { skip: !POSIX }, async (t) => {
+  const directory = await workspace(t);
+  const root = join(directory, 'store');
+  await open(root, { create: true });
+
+  for (const name of ['objects', 'tmp', 'state']) {
+    await chmod(join(root, name), 0o770);
+    await assert.rejects(open(root), rejectsWith('STORE_LAYOUT_INVALID', new RegExp(`store directory ${name} is writable`)));
+    await chmod(join(root, name), 0o700);
+  }
+
+  await chmod(join(root, 'STORE'), 0o620);
+  await assert.rejects(open(root), rejectsWith('STORE_LAYOUT_INVALID', /store marker is writable/));
+  await chmod(join(root, 'STORE'), 0o600);
+
+  // The commit point decides which version is active; whoever can replace it can
+  // replay an older, validly checksummed record. Its rule is checked before it is read.
+  const current = join(root, 'state', 'CURRENT');
+  await writeFile(current, 'not read before the check', { mode: 0o666 });
+  await chmod(current, 0o666);
+  await assert.rejects(open(root), rejectsWith('STORE_LAYOUT_INVALID', /commit record is writable/));
+  await rm(current);
+  await mkdir(current, { mode: 0o700 });
+  await assert.rejects(open(root), rejectsWith('STORE_LAYOUT_INVALID', /commit record is not a regular file/));
+  await rm(current, { recursive: true });
+  await open(root);
+
+  // Ownership, reported through the adapter (see above).
+  const io = createNodeIo();
+  const stateOwnedByStranger = {
+    ...io,
+    async lstat(target) {
+      const stat = await io.lstat(target);
+      return stat !== null && target === join(root, 'state') ? { ...stat, uid: io.currentUserId + 4242 } : stat;
+    },
+  };
+  await assert.rejects(open(root, { io: stateOwnedByStranger }), rejectsWith('STORE_LAYOUT_INVALID', /store directory state is owned by another account/));
+});
+
+test('initialisation refuses an adopted layout directory that others can write', { skip: !POSIX }, async (t) => {
+  const directory = await workspace(t);
+  const root = join(directory, 'store');
+  await mkdir(join(root, 'tmp'), { recursive: true, mode: 0o700 });
+  await chmod(join(root, 'tmp'), 0o777);
+  await assert.rejects(open(root, { create: true }), rejectsWith('STORE_LAYOUT_INVALID', /store directory tmp is writable/));
+  assert.equal((await readdir(root)).includes('STORE'), false, 'no marker: the store stays uninitialised');
 });

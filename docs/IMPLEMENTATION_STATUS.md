@@ -86,7 +86,9 @@ capability approval, secure updates, safe extraction or runtime isolation.
   that is a link, belongs to another account or is group/world-writable is refused
   (`INSECURE_LOCAL_STATE`) before it is read, and so is any ancestor directory that
   another account owns or can rename entries in (SEI CERT FIO15-C; sticky bit
-  accepted); all IO then uses the checked canonical path; crash simulations cover
+  accepted); the directory and its files are judged on the canonical path that all
+  IO then uses, and init checks the location again after `mkdir -p`, before the
+  first byte is written (2026-12-02); crash simulations cover
   every crash point of timestamp-only and snapshot-only key rotations, including
   the reset marker's removal (C4, C6); for the running account a forged reset
   marker is proven equivalent to deleting the role files over the whole differential
@@ -134,7 +136,9 @@ capability approval, secure updates, safe extraction or runtime isolation.
   superuser and is skipped unprivileged) plus four ADR-governance tests, all
   locally green (2026-11-16, Linux, as superuser, on the merge of this line with
   `main` at `8bc0ef5`); 51 source-bound mutants in `differential/mutation-study.mjs`, all killed with
-  every detector (unit, Browser differential, python-tuf 7.0.1).
+  every detector (unit, Browser differential, python-tuf 7.0.1); three more since
+  2026-12-02 for the directory rule (54), killed locally by the unit detector, the
+  full run with every detector is the workflow's.
 
 ### Activation-store spike (ADR-007a section 6)
 
@@ -149,14 +153,19 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - fail-closed recovery that re-establishes durability barriers and never switches
   versions on its own; streamed verification;
 - store trust boundary on every open (2026-12-02): the SEI CERT FIO15-C "secure
-  directory" rule for the store root and every directory above it (owner, no
-  group/other write, sticky-bit exception for ancestors only, checked from the
-  file-system root down, canonical path adopted). Before, only a world-writable root
-  and a foreign owner were refused, so a group-writable root or a parent directory in
-  which another account can rename entries was accepted. Implemented independently
-  of the TUF client's rule and compared with it over every type/owner/mode
-  combination (655,360 comparisons, 0 disagreements); Windows ACLs and POSIX ACLs
-  are not inspected;
+  directory" recommendation for the store root and every directory above it (owner,
+  no group/other write, sticky-bit exception for ancestors only, checked from the
+  file-system root down, canonical path adopted). The root is judged on the
+  canonical path and looked at again after `mkdir`; the layout directories, the
+  marker and the commit record `state/CURRENT` follow the same entry rule (a
+  replaceable commit record would allow replaying an older one); a POSIX adapter
+  without `realpath` is refused instead of skipping the ancestors. Before, only a
+  world-writable root and a foreign owner were refused, so a group-writable root or a
+  parent directory in which another account can rename entries was accepted.
+  Implemented independently of the TUF client's rules and compared with them over
+  every type/owner/mode combination for the directory, file and ancestor rules
+  (983,040 comparisons, 0 disagreements); Windows ACLs and POSIX ACLs are not
+  inspected;
 - two serving primitives: `readResource` (small resources, bytes re-hashed) and
   `openResource` (large resources: whole-object verification through one handle,
   then a chunked stream from that same handle); validated version records are cached
@@ -169,9 +178,10 @@ capability approval, secure updates, safe extraction or runtime isolation.
   in three platform variants (POSIX, NTFS journal hypothesis, no barrier):
   58,078/58,078 crash cases consistent, 0 durability violations, 4/4 negative
   controls detected, 312/312 real-filesystem process crashes on Linux;
-- 28/28 control mutations killed; evidence report bound to exact source digests;
+- 36/36 control mutations killed; evidence report bound to exact source digests;
 - `activation-store-ci` workflow: tests, platform probe and the real-filesystem
-  process-crash matrix on Windows and macOS (advisory, path-filtered).
+  process-crash matrix on Linux, Windows and macOS, and the control mutations on
+  Linux (advisory, path-filtered).
 
 Not wired to any verifier, installer or runtime. See `spike/activation-store/README.md`.
 

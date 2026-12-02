@@ -48,6 +48,8 @@ const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 // size". They are mapped to deterministic store codes instead of escaping raw.
 const UNREADABLE_ENTRY = new Set(['EFBIG', 'ELOOP', 'EISDIR', 'ENOTDIR']);
 const STORE_DIRECTORIES = Object.freeze(['objects', 'tmp', 'state']);
+// The in-memory crash-matrix filesystem (harness/model-fs.js) reports this platform.
+const MODEL_PLATFORM = 'model';
 
 const OBJECT_MODE = 0o444;
 const PRIVATE_FILE_MODE = 0o600;
@@ -530,13 +532,22 @@ function modeBits(stat) {
   return typeof stat.mode === 'number' ? stat.mode & 0o7777 : undefined;
 }
 
-export function storeRootProblem(stat, { uid, posix }) {
-  if (stat.type !== 'dir') return 'is not a real directory';
+// The rule for the store root, the fixed layout directories and the control files
+// (`STORE`, `state/CURRENT`). Same signature as the TUF client's
+// trustedStateEntryProblem(stat, { directory, uid, posix }).
+export function storeEntryProblem(stat, { directory, uid, posix }) {
+  if (directory ? stat.type !== 'dir' : stat.type !== 'file') {
+    return directory ? 'is not a real directory' : 'is not a regular file';
+  }
   if (uid !== null && typeof stat.uid === 'number' && stat.uid !== uid) return 'is owned by another account';
   if (posix && typeof stat.mode === 'number' && (stat.mode & GROUP_OR_OTHER_WRITE) !== 0) {
     return 'is writable by group or others';
   }
   return null;
+}
+
+export function storeRootProblem(stat, boundary) {
+  return storeEntryProblem(stat, { ...boundary, directory: true });
 }
 
 export function storeAncestorProblem(stat, { uid, posix }) {
@@ -640,24 +651,27 @@ export class ActivationStore {
     }
   }
 
-  // The trust boundary of the store location (README, "Threat boundary"). Runs before
-  // the first write and before a byte is read, and replaces `this.root` by its
-  // canonical form so that a link among the ancestors cannot be re-pointed between
-  // check and use.
-  async _enforceTrustBoundary(rootStat) {
-    const boundary = {
+  _boundary() {
+    return {
       uid: typeof this.io.currentUserId === 'number' ? this.io.currentUserId : null,
       posix: this.io.platform !== 'win32',
     };
-    if (rootStat !== null) {
-      const problem = storeRootProblem(rootStat, boundary);
-      if (problem !== null) {
-        fail('STORE_ROOT_INVALID', `store root ${problem}`, { type: rootStat.type, uid: rootStat.uid, mode: modeBits(rootStat) });
-      }
-    }
+  }
+
+  // The trust boundary of the store location (README, "Threat boundary"), part 1:
+  // canonicalises the parent of the root, checks every directory above the root and
+  // replaces `this.root` by its canonical form, so that a link among the ancestors
+  // cannot be re-pointed between check and use. Part 2 (the root itself) runs on
+  // that canonical path in _open(), after any mkdir.
+  async _checkAncestors() {
+    const boundary = this._boundary();
     // Windows has no POSIX owner or mode bits (ACLs are not inspected, a documented
-    // gap); an adapter without realpath (the crash-matrix model) has no ancestors.
-    if (!boundary.posix || typeof this.io.realpath !== 'function') return;
+    // gap); the crash-matrix model has no directories above its root.
+    if (!boundary.posix || this.io.platform === MODEL_PLATFORM) return;
+    if (typeof this.io.realpath !== 'function') {
+      // An adapter that cannot canonicalise cannot show the path to be secure.
+      fail('INVALID_ARGUMENT', 'a POSIX filesystem adapter must provide realpath');
+    }
 
     let parent;
     try {
@@ -690,11 +704,29 @@ export class ActivationStore {
     this.root = this.io.join(parent, this.io.basename(this.root));
   }
 
+  // The same rule for an entry inside the store. Inside a secure root no other
+  // account can create or replace entries, so a violation here is left over from an
+  // earlier, insecure history (or the work of an administrator) and is damage.
+  async _checkLayoutEntry(path, directory, label) {
+    const stat = await this.io.lstat(path);
+    if (stat === null) return null;
+    const problem = storeEntryProblem(stat, { ...this._boundary(), directory });
+    if (problem !== null) {
+      fail('STORE_LAYOUT_INVALID', `${label} ${problem}`, { type: stat.type, uid: stat.uid, mode: modeBits(stat) });
+    }
+    return stat;
+  }
+
   async _open(create) {
-    const rootStat = await this.io.lstat(this.root);
-    if (rootStat === null && !create) fail('STORE_NOT_INITIALIZED', 'store root does not exist', { root: this.root });
-    await this._enforceTrustBoundary(rootStat);
+    const requestedStat = await this.io.lstat(this.root);
+    if (requestedStat === null && !create) fail('STORE_NOT_INITIALIZED', 'store root does not exist', { root: this.root });
+    await this._checkAncestors();
+    // The root rule is judged on the canonical path that all further IO uses, never
+    // on the requested one: a link above the root may have pointed elsewhere when
+    // the requested path was looked at (FIO15-C: check and use the same name).
+    let rootStat = await this.io.lstat(this.root);
     if (rootStat === null) {
+      if (!create) fail('STORE_NOT_INITIALIZED', 'store root does not exist', { root: this.root });
       try {
         await this.io.mkdir(this.root, DIRECTORY_MODE);
       } catch (error) {
@@ -703,6 +735,18 @@ export class ActivationStore {
         }
         throw error;
       }
+      // mkdir does not fail on an existing name: in a sticky parent such as /tmp
+      // another account may have created the root, or a link, since the lstat above.
+      // Only a fresh look says what is there now.
+      rootStat = await this.io.lstat(this.root);
+    }
+    const rootProblem = rootStat === null ? 'disappeared during the check' : storeRootProblem(rootStat, this._boundary());
+    if (rootProblem !== null) {
+      fail('STORE_ROOT_INVALID', `store root ${rootProblem}`, {
+        type: rootStat?.type,
+        uid: rootStat?.uid,
+        mode: rootStat === null ? undefined : modeBits(rootStat),
+      });
     }
 
     const markerPath = this.path('STORE');
@@ -718,6 +762,7 @@ export class ActivationStore {
         if (!(await this._ensureDirectory(path)) && (await this.io.readdir(path)).length > 0) {
           fail('STORE_ROOT_INVALID', `refusing to initialise over existing content in ${name}/`, { root: this.root });
         }
+        await this._checkLayoutEntry(path, true, `store directory ${name}`);
       }
       const bytes = canonicalBytes({ schema: ACTIVATION_SCHEMA.store, storeId: this.storeId }, this.limits);
       const temp = this.path(`.tmp-store-${this._randomHex()}`);
@@ -731,6 +776,8 @@ export class ActivationStore {
       return;
     }
 
+    // Who may replace the marker is judged before what it says.
+    await this._checkLayoutEntry(markerPath, false, 'store marker');
     let value;
     try {
       value = parseCanonicalRecord(marker, this.limits, MARKER_MAX_BYTES);
@@ -745,9 +792,14 @@ export class ActivationStore {
     // A marker is only ever published after the directories exist, so a missing or
     // replaced directory is damage. Recreating it would silently heal lost state.
     for (const name of STORE_DIRECTORIES) {
-      const stat = await this.io.lstat(this.path(name));
-      if (stat?.type !== 'dir') fail('STORE_LAYOUT_INVALID', `store directory ${name} is missing or not a real directory`);
+      const stat = await this._checkLayoutEntry(this.path(name), true, `store directory ${name}`);
+      if (stat === null) fail('STORE_LAYOUT_INVALID', `store directory ${name} is missing`);
     }
+    // The commit point decides which version is active. Its checksum detects damage,
+    // not an attacker: a replayed older record is valid. So whoever may replace it
+    // must be this account alone, which the directory rule above and this file rule
+    // establish together.
+    await this._checkLayoutEntry(this.path('state', 'CURRENT'), false, 'commit record');
   }
 
   // ------------------------------------------------------------------------- locking

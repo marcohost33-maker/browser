@@ -1,7 +1,7 @@
 {
   "schema": "browser-activation/crash-matrix-report/v1",
   "sources": {
-    "activation-store.js": "2d4d565dda6a6424830ed3f50eea6691c77f65d3150ce0eec3ed8bb959bd62ce",
+    "activation-store.js": "1021a228102226b01fdb6b25ac343f6d2ad5a988af5d95eded7d3e32c9f6af21",
     "node-io.js": "05c5ba003faec8187cfa3e8b947aad9d7887242bb96c1cad3ae56fb733edda26",
     "harness/crash-matrix.js": "8bb9230acf609b846589ca347bb00a0aa827dca0b4978fc71e4f37f0e432a02a",
     "harness/fault-injection.js": "54b9c73032a22b564a75ea100eae848ffb0f20d70453ba310f2c9cf06b3bc8b2",

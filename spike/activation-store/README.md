@@ -219,17 +219,21 @@ object-directory barriers was measured the same way: with that control removed, 
 ### Mutation testing
 
 [`harness/mutation-check.mjs`](harness/mutation-check.mjs) reverts 28 controls
-one at a time; every mutation makes at least one focused test fail (28/28 killed):
+one at a time; every mutation makes at least one focused test fail (36/36 killed):
 last-good root removed from collection, object-directory fsync, file fsync,
 compare-and-swap, idempotent no-op, forbidden-key check, directory-name collisions,
 live-lock protection, "no collection with an invalid root", commit-directory fsync,
 post-rename file fsync, commit-side object-directory barriers, recovery barriers,
 the streamed verification hash, the streamed-read digest check, layout-damage
 refusal, the per-read content hash, the refusal to initialise over foreign content
-and ten mutations of the store trust boundary (root ownership, group write on the
-root, the ancestor walk, the sticky-bit exception in both directions, ancestor
-ownership and the superuser exemption, root-to-leaf order, a vanished ancestor and
-the adoption of the canonical path). The tool restores the source byte for byte and
+and eighteen mutations of the store trust boundary (root ownership, group write on
+the root, the ancestor walk, the sticky-bit exception in both directions, ancestor
+ownership and the superuser exemption, root-to-leaf order, a vanished ancestor, the
+adoption of the canonical path, the root judged on the requested instead of the
+canonical path, trusting mkdir instead of looking again, an adapter without
+`realpath` skipping the ancestors, and the entry rule for the layout directories, the
+marker, the commit record, file types and adopted directories at initialisation).
+The tool restores the source byte for byte and
 fails when a mutation no longer applies, so the list has to follow the code.
 
 ### Latency and memory (ADR-007a section 9)
@@ -415,28 +419,54 @@ any file, including a concurrent swap of the fixed store directories. For T1 the
 account boundary is the trust boundary, which is why a root owned by another account
 is refused rather than trusted on its mode bits.
 
-The boundary is enforced on every open, before the first read or write, as the
-"secure directory" rule of SEI CERT FIO15-C (the idea behind OpenSSH `StrictModes`),
-the same rule the TUF client spike applies to its trusted metadata:
+The boundary is enforced on every open, before the first read or write, following
+the "secure directory" recommendation of SEI CERT FIO15-C, the same rule the TUF
+client spike applies to its trusted metadata:
 
-- the store root is a real directory, belongs to the running (effective) account and
-  is not writable by group or others;
-- every directory above it, up to the file-system root, belongs to that account or
-  to the superuser, and group/other write is accepted only together with the sticky
-  bit (as on `/tmp`), which limits renaming and deleting an entry to its owner.
-  Without this, whoever can write a directory above the store can rename the store
-  away and put another one in its place, whatever the root's own mode says;
-- the directories are checked from the file-system root down, and the store then
-  works on the canonical path, so a link among the ancestors cannot be re-pointed
-  between check and use.
+- the parent of the root is canonicalised (`realpath`), and every directory from the
+  file-system root down to it belongs to the running (effective) account or to the
+  superuser; group/other write is accepted only together with the sticky bit (as on
+  `/tmp`), which limits renaming and deleting an entry to its owner. Without this,
+  whoever can write a directory above the store can rename the store away and put
+  another one in its place, whatever the root's own mode says;
+- the store then works on the canonical path only, and the root itself is judged on
+  that path, never on the requested one: a link above the root that is re-pointed
+  during the check cannot make the store approve one directory and use another;
+- the root is a real directory (not a link), belongs to the running account and is
+  not writable by group or others. When the store creates the root it looks again
+  after `mkdir`, because `mkdir` reports an existing name only as "nothing to do": in
+  a sticky parent another account may have planted a directory or a link there;
+- the same entry rule applies to the layout directories `objects/`, `tmp/` and
+  `state/`, to the marker `STORE` and to the commit record `state/CURRENT` (files:
+  regular file, own account, no group/other write), at initialisation and on every
+  open. The commit record decides which version is active and its checksum detects
+  damage, not an attacker: whoever could replace it could replay an older, validly
+  checksummed record (a rollback);
+- an adapter for a POSIX platform without `realpath` is refused (`INVALID_ARGUMENT`)
+  instead of silently skipping the ancestors. Only the in-memory crash-matrix model
+  (platform `model`), which has no directories above its root, skips them.
+
+Choices, compared with the sources: FIO15-C is a recommendation, not a rule, and the
+versions of its wiki page disagree on the sticky bit; the store follows the reading
+that accepts it for directories above the protected one and never for the protected
+directory itself. OpenSSH's `safe_path()` (`StrictModes`) is stricter: it accepts no
+group/other write even with the sticky bit, so a key below `/tmp` is refused there.
+OpenSSH also walks from the file upwards, while the store walks from the file-system
+root down as FIO15-C does. For a check of fixed canonical paths the order does not
+change the verdict: an attack needs a directory on the path that the attacker can
+write; the topmost such directory cannot be replaced by the attacker (its parent is
+not theirs) or made secure by them (`chmod`/`chown` need its owner or the superuser),
+so it fails the rule whenever the walk reaches it. The order matters for
+implementations that descend through already-checked directory handles.
 
 The rule is implemented here independently of the TUF client and compared with it
-decision by decision over every type, owner and mode combination (655,360
-comparisons, `tests/activation/trust-boundary.test.js`). Limits: Windows has no POSIX
-owner or mode bits, so only the type rule applies there and ACLs are not inspected;
-POSIX ACLs and other extended permissions are not inspected either; the directories
-inside the store are created `0700` and are not re-checked on open (the same-account
-attacker above); and the rule is evaluated at open, not continuously.
+decision by decision over every type, owner and mode combination for the directory
+rule, the file rule and the ancestor rule (983,040 comparisons,
+`tests/activation/trust-boundary.test.js`). Limits: Windows has no POSIX owner or
+mode bits, so only the type rule applies there and ACLs are not inspected; POSIX ACLs
+and other extended permissions are not inspected either; objects and temporary files
+are not checked one by one (objects are verified by their content address, temporary
+files are never trusted); and the rule is evaluated at open, not continuously.
 
 A torn or tampered `state/CURRENT`
 is reported (`COMMIT_INVALID`) and never repaired automatically: the previous commit

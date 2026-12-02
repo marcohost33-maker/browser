@@ -22,6 +22,7 @@ import {
   chown,
   lstat,
   mkdir,
+  readdir,
   readFile,
   realpath,
   symlink,
@@ -290,6 +291,93 @@ test('a directory above the trusted state that others can rename in is refused; 
     }
     assert.equal((await loadTrustedState(metadataDir)).metadataDir, canonical);
   }
+});
+
+test('the metadata directory is judged on the canonical path that IO uses, not through the requested one', { skip: !POSIX }, async () => {
+  const fx = await corpusFixture('browser-tuf-boundary-canonical-');
+  const good = join(fx.dir, 'good-parent');
+  const bad = join(fx.dir, 'bad-parent');
+  await mkdir(good, { mode: 0o700 });
+  await mkdir(bad, { mode: 0o700 });
+  await initializedClient({ ...fx, dir: good }, 'metadata');
+  await initializedClient({ ...fx, dir: bad }, 'metadata');
+  // A directory others could write to: they could swap the role files in it.
+  await chmod(join(bad, 'metadata'), 0o770);
+  const link = join(fx.dir, 'switching');
+  await symlink(bad, link);
+
+  // The link is re-pointed right after the canonicalisation. A check through the
+  // requested path would now see the good directory while all IO goes to the
+  // canonical (bad) one.
+  const repoint = {
+    directory: {
+      async afterCanonicalize() {
+        await unlink(link);
+        await symlink(good, link);
+      },
+    },
+  };
+  await assert.rejects(loadTrustedState(join(link, 'metadata'), undefined, repoint), isInsecure);
+
+  // Control: without the race the good directory is accepted under its own name.
+  const loaded = await loadTrustedState(join(link, 'metadata'));
+  assert.equal(loaded.metadataDir, join(await realpath(good), 'metadata'));
+});
+
+test('init checks the location again once mkdir -p has run: nothing is written into a planted directory', { skip: !POSIX }, async () => {
+  const fx = await corpusFixture('browser-tuf-boundary-planted-');
+  const sourceRoot = join(fx.dir, 'planted-source-root.json');
+  await writeFile(sourceRoot, fx.root);
+  // A parent like /tmp: world-writable with the sticky bit, so others may create
+  // new entries in it (but not rename ours).
+  const shared = join(fx.dir, 'sticky');
+  await mkdir(shared, { mode: 0o700 });
+  await chmod(shared, 0o1777);
+  const decoy = join(fx.dir, 'decoy');
+  await mkdir(decoy, { mode: 0o700 });
+  const plantBeforeWrite = (plant) => ({ beforeWrite: plant });
+
+  // mkdir -p succeeds on a link to a directory; the re-check sees the link.
+  {
+    const metadataDir = join(shared, 'metadata-link');
+    await assert.rejects(
+      initClient(metadataDir, sourceRoot, undefined, plantBeforeWrite(() => symlink(decoy, metadataDir))),
+      isInsecure,
+    );
+    assert.deepEqual(await readdir(decoy), [], 'nothing written through the planted link');
+  }
+
+  // ... and on a directory someone else made (here: one others can write to).
+  {
+    const metadataDir = join(shared, 'metadata-planted');
+    await assert.rejects(
+      initClient(metadataDir, sourceRoot, undefined, plantBeforeWrite(async () => {
+        await mkdir(metadataDir, { mode: 0o700 });
+        await chmod(metadataDir, 0o777);
+      })),
+      isInsecure,
+    );
+    assert.deepEqual(await readdir(metadataDir), []);
+  }
+
+  // A planted link among the missing directories moves the whole tail elsewhere:
+  // the location no longer resolves to the one that was checked.
+  {
+    const elsewhere = join(fx.dir, 'elsewhere');
+    await mkdir(elsewhere, { mode: 0o700 });
+    const metadataDir = join(shared, 'missing', 'metadata');
+    await assert.rejects(
+      initClient(metadataDir, sourceRoot, undefined, plantBeforeWrite(() => symlink(elsewhere, join(shared, 'missing')))),
+      (error) => error?.code === 'LOCAL_STATE_CHANGED',
+    );
+    assert.deepEqual(await readdir(join(elsewhere, 'metadata')), [], 'no trusted byte written');
+  }
+
+  // Control: without a plant, init in the sticky parent succeeds.
+  const metadataDir = join(shared, 'metadata');
+  await initClient(metadataDir, sourceRoot);
+  assert.equal((await lstat(metadataDir)).mode & 0o777, 0o700);
+  assert.equal((await loadTrustedState(metadataDir)).metadataDir, join(await realpath(shared), 'metadata'));
 });
 
 // Creating a file that belongs to ANOTHER account needs the superuser. Hosted CI
