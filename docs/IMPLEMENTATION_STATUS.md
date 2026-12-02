@@ -137,8 +137,8 @@ capability approval, secure updates, safe extraction or runtime isolation.
   locally green (2026-11-16, Linux, as superuser, on the merge of this line with
   `main` at `8bc0ef5`); 51 source-bound mutants in `differential/mutation-study.mjs`, all killed with
   every detector (unit, Browser differential, python-tuf 7.0.1); three more since
-  2026-12-02 for the directory rule (54), killed locally by the unit detector, the
-  full run with every detector is the workflow's.
+  2026-12-02 for the directory rule: 54/54 killed with every detector in the
+  workflow run at `de2f764` (PR #68).
 
 ### Activation-store spike (ADR-007a section 6)
 

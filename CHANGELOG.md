@@ -114,7 +114,8 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   **Evidenz:** zwei neue Tests in `tests/tuf/tuf-client-trust-boundary.test.js`
   (Test-Seams `probes.directory.afterCanonicalize`, `initClient(..., probes).beforeWrite`),
   drei neue Mutanten in der Studie, die Boundary-Teilmenge 16/16 getoetet (lokal,
-  Detektor `unit`); der volle Lauf mit allen Detektoren laeuft im CI.
+  Detektor `unit`); voller Lauf mit allen Detektoren im CI an `de2f764`: 54/54
+  getoetet, Baseline sauber.
 - TUF-Client-Spike, `download` und Target-Cache (2026-11-16; offener Punkt aus
   `todo/` vom 2026-11-10). Zuerst gemessen, dann behoben:
   1. **Kill-Matrix fuer `download`:** `tests/tuf/tuf-client-download-kill.test.js`
