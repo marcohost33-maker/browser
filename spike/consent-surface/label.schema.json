@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Label a package gives itself",
+  "$comment": "Same set as label.js, stated as plain character ranges: no lookahead, no \\p{...} and no dependence on what $ means before a line break, so ECMAScript (u flag), Python re and Rust regex agree. Lone surrogates have to be refused by the JSON reader (RFC 7493).",
+  "type": "string",
+  "minLength": 1,
+  "maxLength": 64,
+  "allOf": [
+    {
+      "not": {
+        "pattern": "[\u0000-\u001f\u007f-\u00a0\u00ad\u034f\u061c\u115f-\u1160\u1680\u17b4-\u17b5\u180b-\u180f\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ue000-\uf8ff\ufdd0-\ufdef\ufe00-\ufe0f\ufeff\uffa0\ufff0-\uffff\ud82f\udca0-\ud82f\udca3\ud834\udd73-\ud834\udd7a\ud83f\udffe-\ud83f\udfff\ud87f\udffe-\ud87f\udfff\ud8bf\udffe-\ud8bf\udfff\ud8ff\udffe-\ud8ff\udfff\ud93f\udffe-\ud93f\udfff\ud97f\udffe-\ud97f\udfff\ud9bf\udffe-\ud9bf\udfff\ud9ff\udffe-\ud9ff\udfff\uda3f\udffe-\uda3f\udfff\uda7f\udffe-\uda7f\udfff\udabf\udffe-\udabf\udfff\udaff\udffe-\udaff\udfff\udb3f\udffe-\udb3f\udfff\udb40\udc00-\udb43\udfff\udb7f\udffe-\udbff\udfff]"
+      }
+    },
+    {
+      "not": {
+        "pattern": "^ | $|  "
+      }
+    }
+  ]
+}
