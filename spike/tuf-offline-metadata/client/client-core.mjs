@@ -108,13 +108,18 @@ async function parentsOfMissingDirectories(parent) {
   }
 }
 
-export async function atomicWriteFile(path, bytes) {
+/**
+ * `afterMkdir(parent)` runs once the parent directory exists and before any byte
+ * is written; initClient() uses it to check the location again (see there).
+ */
+export async function atomicWriteFile(path, bytes, { afterMkdir } = {}) {
   const data = Buffer.from(bytes);
   const parent = dirname(path);
   const ancestorsToSync = await parentsOfMissingDirectories(parent);
   // Private from the start (P2-BR59-01): a group-writable umask must not
   // produce a trusted-state directory that the next load refuses.
   await mkdir(parent, { recursive: true, mode: 0o700 });
+  await afterMkdir?.(parent);
   const directorySyncs = [];
   for (const directory of ancestorsToSync) {
     directorySyncs.push({ path: directory, synced: await syncDirectory(directory) });
@@ -404,30 +409,39 @@ function insecure(label, problem, path, stat) {
  * ALL further IO must use. A metadata directory that does not exist yet (init)
  * is checked through its nearest existing ancestor; atomicWriteFile() creates
  * the missing tail with mode 0700.
+ *
+ * Only the PARENT is canonicalised: realpath() of the leaf would follow a link
+ * there, and the entry rule must see that link. The entry rule is then judged on
+ * the canonical path that all further IO uses, never on the requested one, so a
+ * link above the directory that is re-pointed during the check cannot make the
+ * client approve one directory and use another (SEI CERT FIO15-C: canonicalise
+ * first, then check and use the same name).
+ *
+ * The ancestors are walked from the leaf upwards (as OpenSSH's safe_path() does).
+ * The order does not matter for the verdict: an attack needs some directory on
+ * the canonical path that the attacker can write; the topmost such directory
+ * cannot be replaced by the attacker (its parent is not theirs) and cannot be
+ * made secure by them (chmod/chown need its owner or the superuser), so it fails
+ * the rule whenever the walk reaches it.
+ *
+ * `probes.afterCanonicalize()` is a test seam, never set in production.
  */
-async function secureMetadataDir(metadataDir) {
+async function secureMetadataDir(metadataDir, probes = {}) {
   const boundary = accountBoundary();
   const absolute = resolve(metadataDir);
-  const leaf = await lstatMaybe(absolute);
-  if (leaf !== null) {
-    const problem = trustedStateEntryProblem(leaf, { directory: true, ...boundary });
-    if (problem !== null) insecure('metadata directory', problem, absolute, leaf);
-  }
 
   let directory = absolute;
   if (boundary.posix) {
-    let existing = absolute;
-    const missing = [];
+    let existing = dirname(absolute);
+    const missing = [basename(absolute)];
     while ((await lstatMaybe(existing)) === null) {
       const up = dirname(existing);
       if (up === existing) break;
       missing.unshift(basename(existing));
       existing = up;
     }
-    // The leaf itself is not a link (checked above), so realpath() only
-    // resolves links among the ancestors.
     const canonicalExisting = await realpath(existing);
-    let ancestor = leaf === null ? canonicalExisting : dirname(canonicalExisting);
+    let ancestor = canonicalExisting;
     while (true) {
       const stat = await lstat(ancestor);
       const problem = ancestorDirectoryProblem(stat, boundary);
@@ -437,9 +451,13 @@ async function secureMetadataDir(metadataDir) {
       ancestor = up;
     }
     directory = join(canonicalExisting, ...missing);
+    await probes.afterCanonicalize?.();
   }
 
+  const leaf = await lstatMaybe(directory);
   if (leaf !== null) {
+    const problem = trustedStateEntryProblem(leaf, { directory: true, ...boundary });
+    if (problem !== null) insecure('metadata directory', problem, directory, leaf);
     for (const role of TRUSTED_METADATA_ROLES) {
       const path = rolePath(directory, role);
       const stat = await lstatMaybe(path);
@@ -627,7 +645,7 @@ async function readSettledTrustedState(requestedDir, limits, probes) {
     try {
       await probes.beforeAttempt?.(attempt);
       // Rules and reads both inside the attempt: a retry is a full fresh read.
-      const metadataDir = await secureMetadataDir(requestedDir);
+      const metadataDir = await secureMetadataDir(requestedDir, probes.directory);
       const read = await readTrustedRoleFiles(metadataDir, limits, probes);
       return { metadataDir, ...read, attempts: attempt };
     } catch (error) {
@@ -642,8 +660,9 @@ async function readSettledTrustedState(requestedDir, limits, probes) {
 }
 
 /**
- * `probes` are test seams (see readTrustedFileOnce and readTrustedRoleFiles, plus
- * `beforeAttempt(attempt)`), never set in production.
+ * `probes` are test seams (see readTrustedFileOnce, readTrustedRoleFiles and
+ * secureMetadataDir via `probes.directory`, plus `beforeAttempt(attempt)`), never
+ * set in production.
  */
 export async function loadTrustedState(requestedDir, limits = DEFAULT_LIMITS, probes = {}) {
   const {
@@ -999,8 +1018,11 @@ async function existingTrustedMetadata(metadataDir) {
  * from the new repository would then yield no-update over those stale files.
  * Re-initialisation is therefore refused rather than silently merged; the
  * operator removes the old state explicitly.
+ *
+ * `probes.beforeWrite()` is a test seam between the check and the first write,
+ * never set in production.
  */
-export async function initClient(requestedDir, trustedRootPath, limits = DEFAULT_LIMITS) {
+export async function initClient(requestedDir, trustedRootPath, limits = DEFAULT_LIMITS, probes = {}) {
   const trustedRootBytes = await readFile(trustedRootPath);
   const metadataDir = await secureMetadataDir(requestedDir);
   const present = await existingTrustedMetadata(metadataDir);
@@ -1013,7 +1035,22 @@ export async function initClient(requestedDir, trustedRootPath, limits = DEFAULT
   // Fail closed BEFORE anything is persisted: the file must be a strict-JSON TUF
   // root of this POUF that is signed by a threshold of its own root keys.
   verifyBootstrapRoot(parseTufMetadataBytes(trustedRootBytes, limits, 'trusted-root'), limits);
-  return atomicWriteFile(rolePath(metadataDir, 'root'), trustedRootBytes);
+  await probes.beforeWrite?.();
+  return atomicWriteFile(rolePath(metadataDir, 'root'), trustedRootBytes, {
+    // mkdir -p succeeds on a directory that is already there, whoever made it. In
+    // a sticky parent such as /tmp another account can plant the missing metadata
+    // directory (or a link) after the check above, so the location is checked
+    // again once it exists, before the first trusted byte is written.
+    async afterMkdir() {
+      const recheck = await secureMetadataDir(requestedDir);
+      if (recheck !== metadataDir) {
+        fail('LOCAL_STATE_CHANGED', 'metadata directory resolved elsewhere after it was created', {
+          checked: metadataDir,
+          created: recheck,
+        });
+      }
+    },
+  });
 }
 
 /**

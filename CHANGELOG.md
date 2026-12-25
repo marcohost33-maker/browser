@@ -58,8 +58,64 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   modelliert, nicht gemessen), realer Stromausfall-Drill, Messung auf Zielhardware
   statt Hosted-Runnern, Installer-Anbindung nach dem D4-Containerentscheid.
 
+### Fixed
+
+- Activation-Store-Benchmark (2026-12-02): Der Durchsatz wurde auf 0,1 MiB/s
+  gerundet; das Smoke-Profil (16 KiB) ergab damit 0, sobald das Staging mit fsync
+  laenger als ~0,31 s dauerte (Windows-CI an `c4d35dc`, Test
+  `throughputMiBps.stage > 0` rot). Jetzt ab 1 MiB/s eine Dezimale, darunter zwei
+  signifikante Stellen; Einheitentest in `tests/activation/bench.test.js`.
+
 ### Security
 
+- Activation-Store, Kontogrenze des Store-Orts (2026-12-02; offener Punkt aus
+  `todo/` vom 2026-11-03). Bisher lehnte der Store nur einen weltbeschreibbaren
+  oder fremden Root ab. Ein gruppenbeschreibbarer Root und ein Elternverzeichnis,
+  in dem ein anderes Konto Eintraege umbenennen kann, wurden angenommen: wer dort
+  schreiben darf, kann den ganzen Store wegschieben und einen eigenen an seine
+  Stelle setzen. Jetzt gilt bei jedem Oeffnen, vor dem ersten Lesen oder Schreiben,
+  die "secure directory"-Regel nach SEI CERT FIO15-C wie im TUF-Client: Root
+  gehoert dem laufenden (effektiven) Konto und ist nicht gruppen-/weltbeschreibbar;
+  jeder Vorfahre gehoert diesem Konto oder dem Superuser und ist nur mit Sticky-Bit
+  gruppen-/weltbeschreibbar; geprueft wird von der Dateisystemwurzel abwaerts, danach
+  arbeitet der Store auf dem kanonischen Pfad. `currentUserId` ist jetzt die
+  effektive uid. **Nachgehaertet nach kritischer Eigenpruefung (gleicher Tag):**
+  (1) der Root wurde am angefragten statt am kanonischen Pfad beurteilt, ein
+  waehrend der Pruefung umgebogener Link oberhalb haette einen ungeprueften Root
+  durchgelassen; jetzt Pruefung am kanonischen Pfad. (2) `mkdir` meldet einen schon
+  vorhandenen Namen nur als "nichts zu tun"; in einem Sticky-Elternverzeichnis wie
+  `/tmp` haette ein anderes Konto Root oder Link unterschieben koennen; jetzt zweiter
+  Blick nach `mkdir`. (3) Ein POSIX-Adapter ohne `realpath` uebersprang die Vorfahren
+  still (fail-open); jetzt `INVALID_ARGUMENT`, nur das Crash-Matrix-Modell ist
+  ausgenommen. (4) `objects/`, `tmp/`, `state/`, `STORE` und `state/CURRENT` wurden
+  nur auf den Typ geprueft; ein ersetzbarer Commit-Record erlaubt das Wiedereinspielen
+  eines aelteren, gueltig pruefsummierten Records (Rollback); jetzt dieselbe
+  Eintragsregel. **Evidenz:** `tests/activation/trust-boundary.test.js` (13 Tests,
+  gruen auch als unprivilegiertes Konto und unter einem verlinkten `TMPDIR`); die
+  Regeln sind unabhaengig vom TUF-Client implementiert und stimmen fuer Verzeichnis,
+  Datei und Vorfahren ueber alle Typ/Eigentuemer/Modus-Kombinationen mit ihm ueberein
+  (983'040 Vergleiche, 0 Abweichungen); 18 Mutanten der Kontogrenze, insgesamt 36/36
+  getoetet; Crash-Matrix-Report neu erzeugt und an die geaenderten Quellen gebunden
+  (58'078/58'078 konsistent, 4/4 Negativkontrollen, 312/312 reale Prozess-Crashes
+  ueber alle acht Szenarien, Linux, lokal). **Grenzen:** Windows- und POSIX-ACLs werden
+  nicht geprueft; die Regel gilt beim Oeffnen, nicht fortlaufend. FIO15-C ist eine
+  Empfehlung (recommendation), keine Regel; OpenSSH `safe_path()` ist strenger (keine
+  Sticky-Ausnahme).
+- TUF-Client-Spike, Ort des Vertrauenszustands (2026-12-02, kritische Eigenpruefung):
+  (1) `secureMetadataDir()` pruefte das Metadatenverzeichnis am angefragten Pfad,
+  bevor die Vorfahren kanonisiert wurden; ein in diesem Fenster umgebogener Link
+  oberhalb liess ein Verzeichnis durchgehen, das danach nicht benutzt wurde, und das
+  benutzte blieb ungeprueft. Jetzt wird nur der Elternpfad kanonisiert und das
+  Verzeichnis am kanonischen Pfad beurteilt. (2) `initClient()` schrieb nach
+  `mkdir -p`, das auch ein untergeschobenes Verzeichnis oder einen Link klaglos
+  hinnimmt (lokal nachgewiesen); jetzt zweite Pruefung nach `mkdir`, vor dem ersten
+  Byte (`INSECURE_LOCAL_STATE`, `LOCAL_STATE_CHANGED`). Die Reihenfolge der
+  Vorfahrenpruefung (Blatt zur Wurzel, wie OpenSSH) ist im Threat-Model begruendet.
+  **Evidenz:** zwei neue Tests in `tests/tuf/tuf-client-trust-boundary.test.js`
+  (Test-Seams `probes.directory.afterCanonicalize`, `initClient(..., probes).beforeWrite`),
+  drei neue Mutanten in der Studie, die Boundary-Teilmenge 16/16 getoetet (lokal,
+  Detektor `unit`); voller Lauf mit allen Detektoren im CI an `de2f764`: 54/54
+  getoetet, Baseline sauber.
 - TUF-Client-Spike, `download` und Target-Cache (2026-11-16; offener Punkt aus
   `todo/` vom 2026-11-10). Zuerst gemessen, dann behoben:
   1. **Kill-Matrix fuer `download`:** `tests/tuf/tuf-client-download-kill.test.js`

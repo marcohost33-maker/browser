@@ -5,7 +5,8 @@
 # controls and the real-filesystem process crashes on ext4. This workflow repeats the
 # store tests and the real-filesystem crash matrix on Linux (ext4), Windows (NTFS, no
 # directory fsync, no O_NOFOLLOW, MoveFileExW rename) and macOS (APFS, F_FULLFSYNC),
-# records what each platform's adapter actually offers (platform probe) and measures
+# records what each platform's adapter actually offers (platform probe), runs the
+# control mutations on Linux (every control reverted must fail a test) and measures
 # p50/p95 latency and peak memory by package size (ADR-007a section 9); the benchmark
 # report is kept as an artifact. It needs no npm dependencies: the store and its
 # harness use the Node.js standard library only.
@@ -59,6 +60,12 @@ jobs:
         run: node spike/activation-store/harness/platform-probe.mjs
       - name: store, model and crash-matrix tests
         run: node --test "tests/activation/*.test.js"
+      # Every control of the store, reverted one at a time, must make a focused test
+      # fail. Linux only: the boundary mutants need POSIX owner and mode bits, and
+      # one platform is enough to show that the tests can see each control.
+      - name: control mutations (each must be killed)
+        if: runner.os == 'Linux'
+        run: node spike/activation-store/harness/mutation-check.mjs
       - name: real-filesystem process crashes for every scenario
         run: node spike/activation-store/crash-matrix.mjs --real-fs-only
       - name: latency and peak memory by package size (ADR-007a section 9)

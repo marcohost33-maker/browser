@@ -10,6 +10,7 @@ import {
   contentChunks,
   markdownTable,
   planPackage,
+  throughput,
   PROFILES,
   runProfile,
 } from '../../spike/activation-store/bench.mjs';
@@ -68,4 +69,13 @@ test('the CI profile set stays within the resource envelope of the store', () =>
     Object.entries(PROFILES).filter(([, spec]) => spec.ci).map(([name]) => name),
     ['small', 'medium', 'big-object', 'many-tiny'],
   );
+});
+
+test('throughput keeps a small positive rate positive and rounds large ones to one decimal', () => {
+  // 16 KiB in 2 s: 0.0078 MiB/s. Fixed one-decimal rounding made this 0 (Windows CI).
+  assert.equal(throughput(16 * 1024, 2000), 0.0078);
+  assert.ok(throughput(1, 60_000) > 0);
+  assert.equal(throughput(512 * 1024 * 1024, 1000), 512);
+  assert.equal(throughput(3 * 1024 * 1024, 2000), 1.5);
+  assert.equal(throughput(1024, 0), null);
 });
