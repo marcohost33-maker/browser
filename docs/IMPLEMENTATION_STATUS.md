@@ -1,6 +1,6 @@
 # `browser` — Implementation Status
 
-- Updated: 2026-11-16
+- Updated: 2026-12-25
 - Repository: `marcohost33-maker/browser`
 - Product: standalone native, offline-capable web-application runtime
 - Delivery: T1 owner-controlled → T2 curated third-party → T3 arbitrary foreign content
@@ -47,6 +47,9 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - strict HSTS, referrer, permissions, MIME, opener, embedder, resource and framing policies;
 - final-response protected-header readback;
 - negative regression tests for injection, casing, duplicates, downgrade and mutation;
+- egress measured in a real Chrome on every pull request: twenty channels, each with a
+  listener of its own; none leaves under the served headers (Chrome 152 or later,
+  ADR-011 proposed; other browsers ignore that header);
 - source-level prevention of application use of raw security primitives.
 
 ### Supply-chain and evidence foundation
@@ -57,6 +60,11 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - SPDX SBOM and evidence-manifest workflows;
 - SHA-pinned, least-privilege GitHub Actions;
 - local CI-parity verification for required offline checks;
+- test completeness: `npm test` compares the run with the test files git knows and with
+  a list of allowed skips, because `node --test` exits 0 for an empty file, an early
+  exit or a file name it does not match;
+- required-check contract (`.github/required-checks.json`): each name `main` requires is
+  reported by exactly one job that always runs and can fail;
 - protected-main and independent-review foundation gates completed for the prior
   static-security promotion.
 
@@ -121,14 +129,14 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - stateful rollback differentially against python-tuf 7.0.1 (2026-11-16): snapshot
   rollback (5.4.3.2), targets rollback (5.5.5) and a replayed or skipped root
   version (5.3.5) join the timestamp case, each against a common trusted state and
-  with an accept control; 23 corpus cases, 21 conformance, 0 disagreements. A
+  with an accept control; 24 corpus cases, 22 conformance, 0 disagreements. A
   rejection must now carry the exception class the case is about, after the first
   run agreed on "reject" for an API-misuse error of the oracle script. Fast-forward
   recovery (5.3.11) is not covered differentially;
 - bounded fresh re-read after a concurrent change (BR64-02, at most three full
   attempts, boundary rules re-run each time, insecure state never retried) and an
   offline start check `verifyTrustedStateOffline()`;
-- 157 deterministic TUF tests (verifier, strict JSON, client, differential gates,
+- 166 deterministic TUF tests (verifier, strict JSON, client, differential gates,
   trust boundary, read-once, re-read, stale temps, process kills, power loss,
   download kills, target cache; one end-to-end foreign-owner case needs the
   superuser and is skipped unprivileged) plus four ADR-governance tests, all
@@ -165,6 +173,18 @@ capability approval, secure updates, safe extraction or runtime isolation.
   process-crash matrix on Windows and macOS (advisory, path-filtered).
 
 Not wired to any verifier, installer or runtime. See `spike/activation-store/README.md`.
+
+### Consent-surface spike
+
+- contract for the name a package gives itself: refused, never repaired; the same set as
+  Unicode properties and as a JSON Schema of plain ranges, equal over every code point
+  and in three regular-expression engines;
+- decision gate for "Allow": one request at a time, reading time before a click counts,
+  two clocks, single-use grant bound to exactly what was shown; checked against an
+  independent rule over every seven-event sequence from a request to a click.
+
+It does not decide which capabilities exist or who may grant them (issue #25), and no
+user has tried it. See `spike/consent-surface/README.md`.
 
 ## Not implemented
 

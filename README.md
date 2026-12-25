@@ -114,6 +114,14 @@ npm run verify:local
 Use `npm run verify:local -- --with-network` to include the live npm audit. The
 local toolchain-version check is advisory; CI owns exact-version enforcement.
 
+`npm test` fails if a test file did not run or a skip is not listed in
+`tests/expected-skips.json`. The browser tests need an installed Chrome or Chromium
+from version 152:
+
+```bash
+BROWSER_BIN=/usr/bin/google-chrome npm test -- tests/e2e
+```
+
 ## Repository map
 
 - [`docs/CHARTER.md`](docs/CHARTER.md) — purpose, principles and non-goals
@@ -126,6 +134,7 @@ local toolchain-version check is advisory; CI owns exact-version enforcement.
 - [`spike/cwap-canonical-json/`](spike/cwap-canonical-json/) — accepted Track-B manifest core
 - [`spike/tuf-offline-metadata/`](spike/tuf-offline-metadata/) — initial ADR-009 offline update verifier spike
 - [`spike/activation-store/`](spike/activation-store/) — format-neutral ADR-007a §6 activation store spike with crash matrix
+- [`spike/consent-surface/`](spike/consent-surface/) — label contract and consent gate spike, no capability policy
 - [`src/security/`](src/security/) and [`tests/security/`](tests/security/) — current executable policy foundation
 - [`scripts/check-doc-governance.js`](scripts/check-doc-governance.js) — ADR identity/link consistency gate
 

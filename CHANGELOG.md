@@ -9,6 +9,22 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Added
 
+- Abfluss-Test im echten Browser (`tests/e2e/browser-egress.e2e.test.js`, laeuft in
+  `security-ci` mit dem Chrome des Runner-Images): 20 Kanaele, je ein eigener
+  Empfaenger, mit Positivkontrolle ohne Policy.
+- Header `Connection-Allowlist: (response-origin)` in der Baseline 0.5.0 (ADR-011,
+  vorgeschlagen). Schliesst Navigation, Pop-up, Preconnect und WebRTC, die CSP nicht
+  erfasst; wirksam in Chrome/Chromium ab Version 152. Der Pflichtwert wird aus
+  `connect-src` abgeleitet.
+- Vollstaendigkeits-Gate: `npm test` vergleicht den Lauf mit den Testdateien laut git
+  und mit `tests/expected-skips.json`; der Bericht liegt im Security-Evidence-Artefakt.
+- Vertrag fuer Pflicht-Checks (`.github/required-checks.json`,
+  `npm run ci:required`): jeder von `main` verlangte Name kommt von genau einem Job,
+  der immer laeuft und fehlschlagen kann.
+- Spike `spike/consent-surface/`: Vertrag fuer Namen, die ein Paket sich selbst gibt,
+  und Entscheidungsautomat fuer "Erlauben". Keine Entscheidung ueber Capabilities.
+- CI fuehrt zwei bisher nie gelaufene Pruefungen aus: volle Crash-Matrix (Linux) und
+  der TUF-Test mit einem zweiten Konto.
 - Scaffold aus `code-factory` Copier-Template (14-Element-Struktur).
 - Formatneutraler Activation-Store als Spike fuer ADR-007a Abschnitt 6
   (`spike/activation-store/`): content-adressierte, unveraenderliche Objekte statt
