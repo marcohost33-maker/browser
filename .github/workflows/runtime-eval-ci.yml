@@ -91,25 +91,27 @@ jobs:
       - name: install the pinned Electron release
         run: |
           set -euo pipefail
-          archive="$(cygpath --unix "$RUNNER_TEMP")/electron.zip"
-          spike/runtime-eval/harness/electron/download-electron.sh win32-x64 "$archive"
-          unzip -q "$archive" -d electron-release
+          spike/runtime-eval/harness/electron/download-electron.sh win32-x64 "$(cygpath --unix "$RUNNER_TEMP")/electron.zip"
+          mkdir electron-release
+          # The one of Windows reads ZIP files, the one of Git does not.
+          "$(cygpath --unix "$SYSTEMROOT")/System32/tar.exe" -xf "$RUNNER_TEMP/electron.zip" -C electron-release
       - name: the harness of ADR-006
         # A result document of the repository is one of these, unedited: the digest shows it.
         run: |
           set -euo pipefail
-          cd spike/runtime-eval/harness/electron
+          mkdir electron-report
           code=0
-          ../../../../electron-release/electron.exe . \
+          electron-release/electron.exe spike/runtime-eval/harness/electron \
             --run-environment="GitHub-hosted runner windows-2025, runtime-eval-ci" || code=$?
-          report=$(git ls-files --others -- 'RESULTS_WINDOWS_*.md')
-          sha256sum "$report"
-          cat "$report"
+          git ls-files --others -z -- 'spike/runtime-eval/harness/electron/RESULTS_WINDOWS_*.md' | xargs -0 mv -t electron-report
+          sha256sum electron-report/*
+          cat electron-report/*
           exit "$code"
       - name: keep the result document
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
         with:
           name: electron-windows
-          path: spike/runtime-eval/harness/electron/RESULTS_WINDOWS_*.md
+          path: electron-report
+          if-no-files-found: error
           retention-days: 30
