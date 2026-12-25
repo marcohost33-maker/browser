@@ -21,6 +21,7 @@ function mutatedHeader(name, value) {
 function baselineWithEndpoint(origin) {
   const baseline = clone(REAL);
   baseline.directives['connect-src'] = ["'self'", origin];
+  baseline.additional_headers['Connection-Allowlist'] = `(response-origin "${origin}")`;
   return baseline;
 }
 

@@ -1,8 +1,8 @@
 // Issue #11 (M1B/M1D), ASI02 half: real-browser exfiltration E2E test.
 //
-// NOT part of `npm test` (that glob is "tests/security/**/*.test.js" and
-// stays fast/dependency-free — see package.json "Runtime dependencies: none").
-// Run explicitly: node --test tests/e2e/*.e2e.test.js
+// Skipped by `npm test` unless the Electron spike is installed. In CI the same question
+// is answered by browser-egress.e2e.test.js with the Chrome of the runner image; this
+// probe adds the custom scheme of a packaged application.
 //
 // This spawns Electron (see tests/e2e/runner/run-exfil-probe.cjs for the full
 // rationale) to prove, with a real Chromium instance, that a script which got

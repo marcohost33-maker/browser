@@ -1,7 +1,7 @@
 # `browser` Threat Model — M1
 
 - Status: GOOD-DRAFT
-- Date: 2026-07-10
+- Date: 2026-07-10, egress section measured and corrected 2026-12-25
 - Applies to: `browser` network/egress and rendering security surface
 
 > **Framing note (2026-07-14, revised 2026-07-16).** `browser` is reframed into a
@@ -41,28 +41,40 @@ Browser UI ↔ application state ↔ security-policy layer ↔ MCP adapter ↔ r
 11. CSP `connect-src` is pinned to the approved-endpoint set (`'self'` plus
     explicitly approved origins); no `*`/`https:` wildcard. It is the
     *fetch-class* exfiltration boundary even if script execution is achieved —
-    it constrains fetch/XHR/WebSocket/EventSource/`sendBeacon`, **not**
-    navigation-based egress (see residual risk below).
+    it constrains fetch/XHR/WebSocket/EventSource/`sendBeacon`/`<a ping>`, **not**
+    navigation, preconnect or WebRTC (see residual risk below).
 12. The contract artifact is trusted only after signature + provenance +
     transparency-log verification (ADR-002); a bare hash is not a trust anchor.
 
-### Residual risk — navigation-based exfiltration (not closed by `connect-src`)
+### Residual risk — egress that CSP does not stop
 
-`connect-src` governs only the fetch class of network egress. If script
-execution is achieved, an attacker can still exfiltrate by *navigating*:
-`location = …`, `window.open`, form `target`-navigation, `<a ping>`, and
-`<link rel=prefetch/prerender>` all leave the page (or issue a request) without
-crossing `connect-src`. CSP Level 3 has **no** directive that blocks this: the
-`navigate-to` directive that would have covered it was never shipped and was
-removed from the CSP specification and from browser support data (W3C CSP Level 3;
-mdn/browser-compat-data PR #17902 removed `navigate-to`). `frame-src`/
-`frame-ancestors` do not cover top-level or popup navigation either.
+CSP governs requests, not every connection. If script execution is achieved, these
+channels leave the page although the served CSP is in force (measured in Chromium
+by `tests/e2e/browser-egress.e2e.test.js`, one listener per channel):
 
-This residual is **open under this M1 threat model** and is closed only by the
-reframed runtime's **navigation allowlist** (ADR-005: navigation, popup,
-download and external-protocol actions default-deny, granted per app). Until
-that runtime control exists, treat "script execution achieved" as implying a
-navigation-exfiltration path that CSP alone does not stop.
+| Channel | What gets out |
+|---|---|
+| `location = …`, `window.open`, `<meta refresh>` | arbitrary data in the URL |
+| WebRTC (`RTCPeerConnection` with a STUN server) | UDP packets to any address |
+| `<link rel=preconnect>` | a connection, and with it the fact and the time |
+
+Refused by the served CSP, contrary to an earlier version of this section, are
+`<a ping>` (`connect-src`) and `<link rel=prefetch>` (`default-src`). A frame and a
+form post are refused too, but the browser may already have opened a connection
+without data. `prerender`, DNS prefetch and WebTransport are not measured.
+
+CSP has no working directive for the open channels: `navigate-to` was never shipped
+and was removed from the specification and from browser support data
+(mdn/browser-compat-data PR #17902), Chromium ignores `webrtc 'block'`, and
+`frame-src`/`frame-ancestors` do not cover top-level or popup navigation.
+
+`Connection-Allowlist` (ADR-011) closes all of them, in Chrome and Chromium from
+version 152 only. The residual therefore stays **open** in Firefox, Safari and older
+engines, and for navigation that the user or the shell starts. The reframed
+runtime's **navigation allowlist** (ADR-005: navigation, popup, download and
+external-protocol actions default-deny, granted per app) remains required. Until it
+exists, treat "script execution achieved" as implying an exfiltration path wherever
+that header is not in force.
 
 ## Priority threats and mandatory controls
 
@@ -94,7 +106,8 @@ exists yet.
 
 - **Navigation-based egress** — as in the residual-risk note above: default-deny
   navigation/popup/download/external-protocol allowlist per app (ADR-005) is the
-  control, not CSP.
+  control, not CSP; `Connection-Allowlist` (ADR-011) backs it up on engines from
+  Chromium 152.
 - **Cross-app process/site isolation** — one hosted app must not read another
   app's memory, storage or renderer state. This requires process-level site
   isolation from the engine (ADR-006), not application-layer checks.

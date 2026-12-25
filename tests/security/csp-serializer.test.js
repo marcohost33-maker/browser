@@ -220,6 +220,31 @@ test('DEFAULT_BASELINE_PATH resolves to the committed source of truth', () => {
   assert.match(DEFAULT_BASELINE_PATH.replace(/\\/g, '/'), /docs\/security\/csp-baseline\.json$/);
 });
 
+test('validateBaseline on its own rejects a Connection-Allowlist that is empty, loosened or a pattern', () => {
+  const baseline = loadBaseline();
+  for (const value of [
+    '',
+    '()',
+    'response-origin',
+    '("https://mcp.example.com")',
+    '(response-origin);webrtc=allow',
+    '(response-origin);redirects=allow',
+    '(response-origin "https://*.example.com")',
+    '(response-origin "https://mcp.example.com/*")',
+    '(response-origin), (response-origin "https://mcp.example.com")',
+  ]) {
+    const weakened = structuredClone(baseline);
+    weakened.additional_headers['Connection-Allowlist'] = value;
+    assert.ok(
+      validateBaseline(weakened).some((error) => /^Connection-Allowlist must be/.test(error)),
+      `expected validateBaseline to reject Connection-Allowlist ${JSON.stringify(value)}`,
+    );
+  }
+  const endpoint = structuredClone(baseline);
+  endpoint.additional_headers['Connection-Allowlist'] = '(response-origin "https://mcp.example.com:8443" "http://[::1]:9000")';
+  assert.deepEqual(validateBaseline(endpoint), []);
+});
+
 test('validateBaseline on its own rejects a phantom Integrity-Policy', () => {
   // header-values.js pins the exact string, so in the full stack this layer can
   // never be the one that fires. It exists for a caller using validateBaseline()
