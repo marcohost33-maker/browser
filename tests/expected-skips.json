@@ -241,6 +241,20 @@
     },
     {
       "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a process that ends while it is being read is left out, a running one that cannot be read is an error",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a later process with the same number, or one that nobody collected, is not running",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
       "test": "a box with one folder more is refused before the program starts",
       "runs_when": "Linux with bubblewrap and user namespaces",
       "ci": "runs",

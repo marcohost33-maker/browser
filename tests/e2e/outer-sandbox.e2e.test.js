@@ -14,7 +14,7 @@ import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { openBox } from '../../spike/outer-sandbox/box.js';
-import { processesBelow } from '../../spike/outer-sandbox/observe.js';
+import { isRunning, processesBelow, runningBelow } from '../../spike/outer-sandbox/observe.js';
 import { BASIC, CGROUP, noBox, noLimits } from './runner/box-support.mjs';
 
 // Without the detour over /etc/alternatives, which the box does not have.
@@ -121,7 +121,7 @@ test('a detached process ends with the program, and everything with stop()', { s
     return processes.filter(({ name }) => name === 'sleep').length === 2 && processes;
   }, 'the detached process');
   await leaving.ended;
-  await until(() => before.every(({ pid, started }) => !processesBelow(pid).some((entry) => entry.started === started)), 'the end of all processes');
+  await until(() => !before.some(isRunning), 'the end of all processes');
 
   const stopped = await shell(`${detach} wait`);
   await until(() => names(stopped).includes('sleep'), 'the detached process');
@@ -140,6 +140,38 @@ function supervisor(script) {
   return { child, seen, drained: new Promise((resolve) => { child.stdout.once('close', resolve); }) };
 }
 
+test('a process that ends while it is being read is left out, a running one that cannot be read is an error', { skip: noBox }, async (t) => {
+  // The shell collects its child at once, as the first process of a box does.
+  const child = spawn('sh', ['-c', 'sleep 60; sleep 60'], { stdio: 'ignore' });
+  t.after(() => child.kill('SIGKILL'));
+  const names = (read) => processesBelow(child.pid, read).map(({ name }) => name);
+  await until(() => names().join() === 'sh,sleep', 'the child');
+  const refused = (pid) => { throw Object.assign(new Error(`readlink of ${pid}`), { code: 'EACCES' }); };
+
+  assert.throws(() => names(refused), { code: 'EACCES' });
+  assert.deepEqual(names((pid) => {
+    if (pid === child.pid) return {};
+    const [entry] = processesBelow(pid);
+    process.kill(pid, 'SIGKILL');
+    while (isRunning(entry));
+    return refused(pid);
+  }), ['sh']);
+});
+
+test('a later process with the same number, or one that nobody collected, is not running', { skip: noBox }, async (t) => {
+  // The shell becomes a program that never asks about the child it inherited.
+  const child = spawn('sh', ['-c', 'sleep 0.1 & exec sleep 60'], { stdio: 'ignore' });
+  t.after(() => child.kill('SIGKILL'));
+  const [parent, left] = await until(() => {
+    const seen = runningBelow(child.pid);
+    return seen.length === 2 && seen.every(({ name }) => name === 'sleep') && seen;
+  }, 'both programs');
+  assert.equal(isRunning(parent), true);
+  assert.equal(isRunning({ ...parent, started: String(Number(parent.started) - 1) }), false);
+  await until(() => !isRunning(left), 'the end of the child');
+  assert.equal(runningBelow(child.pid).length, 2, 'the kernel still lists it');
+});
+
 test('the box ends with its supervisor', { skip: noBox }, async () => {
   const { child, seen } = supervisor(`
     import { openBox } from ${JSON.stringify(MODULE)};
@@ -148,7 +180,7 @@ test('the box ends with its supervisor', { skip: noBox }, async () => {
     console.log(JSON.stringify(box.observe().processes.map(({ pid, started }) => ({ pid, started }))));`);
   const processes = JSON.parse(await until(() => seen.output.includes('\n') && seen.output, 'the box'));
   child.kill('SIGKILL');
-  await until(() => processes.every(({ pid, started }) => !processesBelow(pid).some((entry) => entry.started === started)), 'the end of the box');
+  await until(() => !processes.some(isRunning), 'the end of the box');
 });
 
 test('the program never starts when the supervisor dies before it has confirmed the box', { skip: noBox }, async () => {
@@ -221,7 +253,7 @@ test('stop() ends everything even if the box does not hang on its parent', { ski
     return seen.filter(({ name }) => name === 'sleep').length === 2 && seen;
   }, 'both programs');
   await box.stop();
-  assert.deepEqual(processes.filter(({ pid, started }) => processesBelow(pid).some((entry) => entry.started === started)), []);
+  assert.deepEqual(processes.filter(isRunning), []);
 });
 
 test('memory ends at its limit, and the whole box with it', { skip: noLimits }, async () => {

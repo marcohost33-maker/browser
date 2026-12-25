@@ -78,24 +78,49 @@ export function familyOf(processes, root) {
   ];
 }
 
+// The start time tells a process from a later one that got the same number.
+function lifeOf(pid) {
+  const [state, ...fields] = read('/proc', pid, 'stat').replace(/^.*\) /s, '').split(' ');
+  return { ended: state === 'Z' || state === 'X', started: fields[18] };
+}
+
+const isGone = (error) => ['ENOENT', 'ESRCH'].includes(error.code);
+
+/** Is this process, {pid, started}, still running? */
+export function isRunning({ pid, started }) {
+  try {
+    const now = lifeOf(pid);
+    return now.started === started && !now.ended;
+  } catch (error) {
+    if (isGone(error)) return false;
+    throw error;
+  }
+}
+
 /** The process and its family, read now. A process may end while it is being read. */
-export function processesBelow(root) {
+export function runningBelow(root) {
   const all = [];
   for (const entry of readdirSync('/proc')) {
     if (!/^\d+$/.test(entry)) continue;
     try {
-      // The start time tells a process from a later one that got the same number.
-      const started = read('/proc', entry, 'stat').replace(/^.*\) /s, '').split(' ')[19];
+      const { started } = lifeOf(entry);
       all.push({ pid: Number(entry), started, ...parseStatus(read('/proc', entry, 'status')) });
     } catch (error) {
-      if (!['ENOENT', 'ESRCH'].includes(error.code)) throw error;
+      if (!isGone(error)) throw error;
     }
   }
-  return familyOf(all, root).flatMap((entry) => {
+  return familyOf(all, root);
+}
+
+/** The same with the namespaces of each process. */
+export function processesBelow(root, readNamespaces = namespacesOf) {
+  return runningBelow(root).flatMap((entry) => {
     try {
-      return [{ ...entry, namespaces: namespacesOf(entry.pid) }];
+      return [{ ...entry, namespaces: readNamespaces(entry.pid) }];
     } catch (error) {
-      if (!['ENOENT', 'ESRCH'].includes(error.code)) throw error;
+      // For a process that has just ended the kernel says EACCES as well (fs/proc/
+      // namespaces.c). For a running one that is an answer nobody may overlook.
+      if (!isGone(error) && !(error.code === 'EACCES' && !isRunning(entry))) throw error;
       return [];
     }
   });

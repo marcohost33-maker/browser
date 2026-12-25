@@ -13,8 +13,8 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
-  CORE_LIMIT, DEVICE_NODES, identitiesOf, insideBox, isComplete, namespacesOf, observeBox, problemsOf,
-  processesBelow,
+  CORE_LIMIT, DEVICE_NODES, identitiesOf, insideBox, isComplete, isRunning, namespacesOf, observeBox, problemsOf,
+  runningBelow,
 } from './observe.js';
 import { filterBytes } from './syscall-filter.js';
 
@@ -188,22 +188,25 @@ export async function openBox(options) {
   let over = false;
   ended.then(() => { over = true; });
 
-  const survivors = (processes) => processes.filter(({ pid, started }) => (
-    processesBelow(pid).some((entry) => entry.pid === pid && entry.started === started)
-  ));
   let init;
   // bubblewrap dies with its parent and takes the first process of the box along, and that
   // one everything else, whatever detached itself. Only in the moment between the gate and
   // its first instruction does the first process not yet hang on its parent.
   async function stop() {
-    const known = init && !over ? processesBelow(init) : [];
+    const known = init && !over ? runningBelow(init) : [];
     child.kill('SIGKILL');
     child.stdio[FILTER].destroy();
     const deadline = Date.now() + CLEANUP_MS;
-    for (let left = survivors(known); left.length > 0; left = survivors(left)) {
+    for (let left = known.filter(isRunning); left.length > 0; left = left.filter(isRunning)) {
       if (Date.now() > deadline) throw new Error(`still running after the end of the box: ${left.map(({ pid }) => pid).join(', ')}`);
       await sleep(20);
-      for (const { pid } of survivors(left)) process.kill(pid, 'SIGKILL');
+      for (const { pid } of left.filter(isRunning)) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch (error) {
+          if (error.code !== 'ESRCH') throw error; // ended in between
+        }
+      }
     }
     // Only now: whoever is left holds the output open.
     return ended;
