@@ -34,6 +34,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,6 +42,34 @@ const MANIFEST = path.join(REPO, 'scripts', 'external-tools.json');
 const OSV = 'https://api.osv.dev/v1';
 const OSV_BATCH = 1000;
 const POLICIES = new Set(['report', 'block']);
+
+const RETRY_WAITS_MS = [1_000, 4_000, 16_000];
+const ATTEMPT_MS = 30_000;
+
+/**
+ * fetch() that asks again after a passing failure: no or a broken connection, no answer in
+ * time, 429 or 5xx. Any other answer is final. Every request of this script only reads, and
+ * what still fails after the last attempt fails the run as before.
+ */
+export function persistent(fetchImpl, waits = RETRY_WAITS_MS) {
+  return async (url, init) => {
+    for (let attempt = 0; ; attempt += 1) {
+      const last = attempt === waits.length;
+      let failure;
+      try {
+        const response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(ATTEMPT_MS) });
+        await response.clone().arrayBuffer(); // a connection can break in the body as well
+        if (last || !(response.status === 429 || response.status >= 500)) return response;
+        failure = `HTTP ${response.status}`;
+      } catch (error) {
+        if (last) throw new Error(`${url}: ${error.cause?.message ?? error.message}`, { cause: error });
+        failure = error.cause?.message ?? error.message;
+      }
+      process.stderr.write(`${url}: ${failure}, next attempt in ${waits[attempt]} ms\n`);
+      await sleep(waits[attempt]);
+    }
+  };
+}
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -307,7 +336,7 @@ export function evaluateUnqueried(unqueried, manifest) {
 
 export const EXIT_BLOCKED = 3;
 
-export async function main(argv = process.argv.slice(2), fetchImpl = fetch, {
+export async function main(argv = process.argv.slice(2), fetchImpl = persistent(fetch), {
   manifest: manifestOverride = null,
   root = REPO,
 } = {}) {

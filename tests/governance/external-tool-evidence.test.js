@@ -19,6 +19,7 @@ import {
   main,
   osvQueryFor,
   parseCargoLock,
+  persistent,
   queryOsv,
   readManifest,
 } from '../../scripts/external-tool-evidence.mjs';
@@ -309,4 +310,41 @@ test('usage errors exit 2 without touching the network', async () => {
   const noNetwork = async () => { throw new Error('network used'); };
   assert.equal(await main(['--spdx', 'only-one.json'], noNetwork), 2);
   assert.equal(await main(['--audit', 'a.json', '--spdx'], noNetwork), 2);
+});
+
+test('a passing failure is asked again, a final answer is not, and a lasting failure stays one', async () => {
+  const url = 'https://example.invalid/lock';
+  // `answers`: a status, an error, or a response whose body breaks off.
+  const ask = async (...answers) => {
+    let calls = 0;
+    const fake = async (_, init) => {
+      assert.equal(init.method, 'POST');
+      assert.ok(init.signal instanceof AbortSignal, 'without a limit an attempt can wait for ever');
+      const answer = answers[Math.min(calls, answers.length - 1)];
+      calls += 1;
+      if (answer instanceof Error) throw answer;
+      return typeof answer === 'number' ? new Response(`body ${answer}`, { status: answer }) : answer();
+    };
+    const result = await persistent(fake, [0, 0])(url, { method: 'POST' })
+      .then(async (response) => `${response.status} ${await response.text()}`, (error) => error.message);
+    return [result, calls];
+  };
+  const broken = () => new Response(new ReadableStream({ pull: (stream) => stream.error(new Error('broke off')) }));
+  const refused = new TypeError('fetch failed', { cause: new Error('ECONNRESET') });
+
+  assert.deepEqual(await ask(200), ['200 body 200', 1]);
+  assert.deepEqual(await ask(503, 200), ['200 body 200', 2]);
+  assert.deepEqual(await ask(429, 500, 200), ['200 body 200', 3]);
+  assert.deepEqual(await ask(refused, broken, 200), ['200 body 200', 3]);
+  assert.deepEqual(await ask(404, 200), ['404 body 404', 1]);
+  assert.deepEqual(await ask(503), ['503 body 503', 3]);
+  assert.deepEqual(await ask(refused), [`${url}: ECONNRESET`, 3]);
+});
+
+test('the evidence run itself asks again', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'external-tool-'));
+  const statuses = [503, 404];
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: statuses.shift() }));
+  await assert.rejects(main(['--spdx', path.join(dir, 's.json'), '--audit', path.join(dir, 'a.json')]), /HTTP 404/);
+  assert.deepEqual(statuses, []);
 });

@@ -21,6 +21,9 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   `connect-src` abgeleitet.
 - Vollstaendigkeits-Gate: `npm test` vergleicht den Lauf mit den Testdateien laut git
   und mit `tests/expected-skips.json`; der Bericht liegt im Security-Evidence-Artefakt.
+- `scripts/external-tool-evidence.mjs` fragt bei Netzfehlern, 429 und 5xx bis zu dreimal
+  nach. Ein einzelnes 503 machte den Pflicht-Check rot. Was danach noch fehlt, bleibt ein
+  Fehler; der gepinnte SHA-256 gilt unveraendert.
 - Vertrag fuer Pflicht-Checks (`.github/required-checks.json`,
   `npm run ci:required`): jeder von `main` verlangte Name kommt von genau einem Job,
   der immer laeuft und fehlschlagen kann.
