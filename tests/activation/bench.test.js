@@ -12,6 +12,7 @@ import {
   planPackage,
   PROFILES,
   runProfile,
+  throughput,
 } from '../../spike/activation-store/bench.mjs';
 
 function digest(chunks) {
@@ -56,6 +57,12 @@ test('the benchmark measures every operation of one small profile and reports pe
   assert.match(result.commitBarrier, /^(directory-fsync|file-fsync-only)$/);
   const table = markdownTable({ profiles: [result] });
   assert.match(table, /\| smoke \| 8 × 2 KiB = 16 KiB \|/);
+});
+
+test('a slow disk is reported as slow, not as no throughput at all', () => {
+  assert.equal(throughput(8 * 2048, 610), 0.026); // the smoke profile when staging takes 610 ms
+  assert.equal(throughput(64 * 1024 * 1024, 75.26), 850.4);
+  assert.equal(throughput(1024, 0), null);
 });
 
 test('the CI profile set stays within the resource envelope of the store', () => {

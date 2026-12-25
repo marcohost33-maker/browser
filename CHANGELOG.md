@@ -80,6 +80,12 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   modelliert, nicht gemessen), realer Stromausfall-Drill, Messung auf Zielhardware
   statt Hosted-Runnern, Installer-Anbindung nach dem D4-Containerentscheid.
 
+### Fixed
+
+- Benchmark des Activation-Stores: Ein kleines Paket auf einer langsamen Platte ergab
+  gerundet "0 MiB/s" und liess den Windows-Lauf gelegentlich fehlschlagen. Unter 10 MiB/s
+  stehen jetzt zwei gueltige Ziffern.
+
 ### Security
 
 - TUF-Client-Spike, `download` und Target-Cache (2026-11-16; offener Punkt aus

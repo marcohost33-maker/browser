@@ -142,9 +142,11 @@ function summarise(samples) {
   };
 }
 
-function throughput(totalBytes, milliseconds) {
+export function throughput(totalBytes, milliseconds) {
   if (!milliseconds) return null;
-  return Math.round((totalBytes / MiB) / (milliseconds / 1000) * 10) / 10;
+  const rate = (totalBytes / MiB) / (milliseconds / 1000);
+  // One decimal would turn a small package on a slow disk into 0 MiB/s.
+  return rate < 10 ? Number(rate.toPrecision(2)) : Math.round(rate * 10) / 10;
 }
 
 // ------------------------------------------------------------------ one profile
