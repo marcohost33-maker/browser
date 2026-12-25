@@ -22,6 +22,10 @@ const python = (script, limits) => openBox({ program: realpathSync('/usr/bin/pyt
 const shell = (script, options = {}) => openBox({ program: '/bin/sh', args: ['-c', script], limits: BASIC, ...options });
 const run = async (script, options) => (await shell(script, options)).ended;
 
+// Those of the shell. No pipe: the shell itself would hold its ends for a moment. And not
+// the last command: a shell may turn into that one.
+const DESCRIPTORS = 'ls -v /proc/$$/fd; :';
+
 async function until(condition, what) {
   const deadline = Date.now() + 10_000;
   for (;;) {
@@ -37,10 +41,10 @@ test('nothing the program writes outlives the box, and it holds no descriptor of
     for folder in / /usr /usr/bin /etc /package /dev /proc /proc/sys/kernel /dev/shm /tmp; do
       ( : > "$folder/probe" ) 2>/dev/null && echo "$folder"
     done
-    ls -1 /proc/$$/fd | sort -n | tr '\n' ' '
+    ${DESCRIPTORS}
     exit 0`);
   assert.equal(code, 0);
-  assert.deepEqual(stdout.trim().split('\n'), ['/dev/shm', '/tmp', '0 1 2 3 4']);
+  assert.deepEqual(stdout.trim().split('\n'), ['/dev/shm', '/tmp', '0', '1', '2', '3', '4']);
 });
 
 test('the program sees no environment, process or session of the host', { skip: noBox }, async (t) => {
@@ -146,7 +150,7 @@ test('what the supervisor was started with does not get into the box', { skip: n
   const script = `
     import { openBox } from ${JSON.stringify(MODULE)};
     import { existsSync } from 'node:fs';
-    const box = await openBox({ program: '/bin/sh', args: ['-c', 'ls /proc/$$/fd | sort -n'], limits: ${JSON.stringify(BASIC)} });
+    const box = await openBox({ program: '/bin/sh', args: ['-c', ${JSON.stringify(DESCRIPTORS)}], limits: ${JSON.stringify(BASIC)} });
     console.log((await box.ended).stdout.trim().split('\\n').join(' '), existsSync('/proc/self/fd/200'));`;
   for (const [before, kept] of [['', false], ['exec 9< /', false], ['exec 20< / 200< /', true]]) {
     const { seen, drained } = supervisor(script, before);
@@ -182,21 +186,26 @@ test('a supervisor without descriptors left still ends a box in time, and surviv
 test('the time limit keeps trying until the supervisor can see that nothing is left', { skip: noBox }, async (t) => {
   await replaceInBwrap(t, '--die-with-parent', '');
   const { seen, drained } = supervisor(`
-    import { openSync, closeSync } from 'node:fs';
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
     import { openBox } from ${JSON.stringify(MODULE)};
-    const box = await openBox({ program: '/bin/sleep', args: ['60'], limits: { ...${JSON.stringify(BASIC)}, openFiles: 200, seconds: 1 } });
-    const all = [];
-    // Again and again, because the end of the box gives some back.
-    const refill = setInterval(() => { try { for (;;) all.push(openSync('/dev/null')); } catch { /* none left */ } }, 1);
+    const box = await openBox({ program: '/bin/sleep', args: ['60'], limits: { ...${JSON.stringify(BASIC)}, seconds: 1 } });
+    // What a read says without descriptors left. Really using them up is no steady state:
+    // the end of the box gives some back.
+    const { readFileSync } = fs;
+    let refused = 0;
+    fs.readFileSync = () => { refused += 1; throw Object.assign(new Error('none left'), { code: 'EMFILE' }); };
+    syncBuiltinESMExports();
+    let over = false;
+    box.ended.then(() => { over = true; });
     setTimeout(() => {
-      clearInterval(refill);
-      Promise.race([box.ended, new Promise((resolve) => setTimeout(resolve, 0, 'still running'))]).then(console.log);
-      all.forEach((number) => closeSync(number));
+      console.log(refused > 1, over);
+      fs.readFileSync = readFileSync;
+      syncBuiltinESMExports();
     }, 1500);
-    const { timedOut } = await box.ended;
-    console.log(timedOut);`, 'ulimit -n 200');
+    console.log((await box.ended).timedOut);`);
   await drained;
-  assert.deepEqual(seen.output.trim().split('\n'), ['still running', 'true']);
+  assert.equal(seen.output, 'true false\ntrue\n');
 });
 
 test('a box without the filter ends as soon as this is seen', { skip: noBox }, async (t) => {

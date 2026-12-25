@@ -32,3 +32,5 @@ blockierten Ereignis-Loop. Mutationen halfen nicht, denn sie pruefen nur Schutz,
 - Ein verschluckter Fehler in einem Zeitgeber ist eine Grenze, die still ausfaellt.
 - Eine Grenze in Bytes braucht die gemessene Zeit daneben.
 - Eine Pruefung gibt man jemandem, der die eigenen Begruendungen nicht kennt.
+- Wird ein Mutant rot, der nichts Beobachtbares aendert, ist der Test instabil. So fielen
+  zwei Rennen in den neuen Tests auf, die fuenf gruene Laeufe nicht gezeigt hatten.
