@@ -1,0 +1,82 @@
+{
+  "schema": "browser-tests/expected-skips/v1",
+  "skips": [
+    {
+      "file": "tests/activation/crash-matrix.test.js",
+      "test": "full matrix reproduces the committed report byte for byte",
+      "runs_when": "ACTIVATION_MATRIX_FULL=1 (about 40 s)",
+      "ci": "skipped",
+      "covered_by": "activation-store-ci sets it on Linux whenever the store or its tests change"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "the browser is one that implements Connection-Allowlist, and the list of channels is complete",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "control: without both policies every channel reaches the foreign endpoint",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "CSP alone refuses the request channels, but not navigation, preconnect and WebRTC",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "the served headers leave no channel open, not even a bare connection",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "the served headers still let the page reach its own origin and an approved endpoint, and no other",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/exfil-connect-src.e2e.test.js",
+      "test": "ASI02 exfil E2E: real Chromium blocks a fetch to a non-allowlisted origin via the served connect-src",
+      "runs_when": "the Electron binary of spike/runtime-eval/harness/electron is installed",
+      "ci": "skipped",
+      "covered_by": "tests/e2e/browser-egress.e2e.test.js asks the same of Chrome in security-ci; the custom scheme of a packaged application by local runs only"
+    },
+    {
+      "file": "tests/e2e/exfil-connect-src.e2e.test.js",
+      "test": "discrimination proof: stripping the Content-Security-Policy header lets the same exfil through",
+      "runs_when": "the Electron binary of spike/runtime-eval/harness/electron is installed",
+      "ci": "skipped",
+      "covered_by": "the control test of tests/e2e/browser-egress.e2e.test.js in security-ci"
+    },
+    {
+      "file": "tests/e2e/prompt-injection-not-executed.e2e.test.js",
+      "test": "ASI01 prompt-injection E2E: malicious MCP tool-result content must not execute as instruction",
+      "runs_when": "never: placeholder until an MCP client and a result renderer exist (issue #11)",
+      "ci": "skipped",
+      "covered_by": "nothing: there is no such code yet; the precondition test in the same file fails as soon as src/ handles tool results"
+    },
+    {
+      "file": "tests/governance/lychee-fragments.test.js",
+      "test": "the real lychee binary passes all fragment controls",
+      "runs_when": "LYCHEE_BIN names the pinned lychee binary",
+      "ci": "skipped",
+      "covered_by": "docs-ci link-check runs the same controls (scripts/check-lychee-fragments.mjs) with the pinned binary on every pull request"
+    },
+    {
+      "file": "tests/tuf/tuf-client-trust-boundary.test.js",
+      "test": "trusted state or an ancestor owned by another account is refused end to end",
+      "runs_when": "the suite runs as superuser, who can create files of another account",
+      "ci": "skipped",
+      "covered_by": "security-ci runs this file a second time as superuser, with --no-skips"
+    }
+  ]
+}

@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+// check-required-checks — can every check that main requires report, and can it fail?
+//
+//   node scripts/check-required-checks.js                 # workflows against the contract
+//   gh api repos/<owner>/<repo>/rules/branches/main > rules.json
+//   node scripts/check-required-checks.js --live rules.json   # contract against GitHub
+//
+// GitHub matches a required check by the name of the job. Two mistakes are silent:
+//   - the workflow does not start (paths filter, other branch, renamed job): the check
+//     stays "Expected" and blocks every pull request;
+//   - the job is skipped by its `if`, or because a job it needs failed: GitHub reports
+//     that as success, and the pull request can be merged.
+// .github/required-checks.json records which names main requires. This check reads the
+// workflows of the same commit and refuses both, without network access.
+
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { compareExact } from './lib/evidence-set.js';
+import { readWorkflow } from './lib/workflow-outline.js';
+
+const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const WORKFLOWS = '.github/workflows';
+const CONTRACT = '.github/required-checks.json';
+const ALWAYS = /^(?:\$\{\{\s*)?always\(\)(?:\s*\}\})?$/;
+// What a pull request can do after which its checks have to report again.
+const NEEDED_TYPES = ['opened', 'reopened', 'synchronize'];
+
+const list = (value) => (Array.isArray(value) ? value : value === null || value === undefined ? [] : [value]);
+
+function triggerProblems(on, branch) {
+  const names = typeof on === 'string' || Array.isArray(on) ? list(on) : Object.keys(on ?? {});
+  if (!names.includes('pull_request')) return ['its workflow is not started by pull_request'];
+  const filter = (typeof on === 'object' && !Array.isArray(on) && on.pull_request) || {};
+  const problems = [];
+  for (const key of ['paths', 'paths-ignore', 'branches-ignore']) {
+    if (Object.hasOwn(filter, key)) problems.push(`its workflow filters pull_request by ${key}: without a run the check stays pending`);
+  }
+  if (Object.hasOwn(filter, 'branches') && !list(filter.branches).includes(branch)) {
+    problems.push(`its workflow does not run for pull requests to ${branch}`);
+  }
+  if (Object.hasOwn(filter, 'types')) {
+    const missing = NEEDED_TYPES.filter((type) => !list(filter.types).includes(type));
+    if (missing.length > 0) problems.push(`its workflow ignores pull_request types: ${missing.join(', ')}`);
+  }
+  return problems;
+}
+
+function jobProblems(job) {
+  const problems = [];
+  const needs = list(job.needs);
+  const steps = list(job.steps);
+  if (needs.length === 0) {
+    if (Object.hasOwn(job, 'if')) problems.push(`it has a condition (if: ${job.if}); a skipped job counts as success`);
+  } else if (!ALWAYS.test(job.if ?? '')) {
+    problems.push(`it needs ${needs.join(', ')} without if: always(); it is skipped, and counts as success, when one of them fails`);
+  } else {
+    const text = JSON.stringify(steps);
+    const ignored = needs.filter((id) => !text.includes(`needs.${id}.result`) && !/toJSON\(needs\)/i.test(text));
+    if (ignored.length > 0) problems.push(`it always runs but never looks at the result of: ${ignored.join(', ')}`);
+  }
+  if (Object.hasOwn(job, 'continue-on-error')) problems.push('continue-on-error on the job hides its failure');
+  if (job.strategy?.matrix) problems.push('a matrix job reports one name per combination, not this one');
+  if (Object.hasOwn(job, 'uses')) problems.push('a called workflow reports other names');
+  steps.forEach((step, index) => {
+    if (!Object.hasOwn(step, 'continue-on-error') || step['continue-on-error'] === 'false') return;
+    const label = step.name ?? step.uses ?? `step ${index + 1}`;
+    const enforced = step.id && steps.slice(index + 1).some((later) => (
+      new RegExp(`^(?:\\$\\{\\{\\s*)?steps\\.${step.id}\\.outcome\\s*==\\s*'failure'(?:\\s*\\}\\})?$`).test(later.if ?? '')
+      && /(?:^|\n)exit 1$/.test(later.run ?? '')
+    ));
+    if (!enforced) problems.push(`"${label}" may fail (continue-on-error) and no later step turns that into a failure`);
+  });
+  return problems;
+}
+
+/** @param {{contexts: string[], branch: string}} contract @param {Record<string, string>} workflows file -> text */
+export function checkRequired(contract, workflows) {
+  const problems = [];
+  const producers = new Map();
+  for (const [file, source] of Object.entries(workflows)) {
+    let outline;
+    try {
+      outline = readWorkflow(source, file);
+    } catch (error) {
+      problems.push(`${file} could not be read: ${error.message}`);
+      continue;
+    }
+    for (const [id, job] of Object.entries(outline.jobs ?? {})) {
+      const name = job?.name ?? id;
+      if (!producers.has(name)) producers.set(name, []);
+      producers.get(name).push({ file, id, job, on: outline.on });
+    }
+  }
+  const { empty, repeatedInPlan } = compareExact(contract.contexts, []);
+  if (empty) problems.push('no check is required');
+  for (const name of repeatedInPlan) problems.push(`"${name}" is listed twice`);
+  for (const context of new Set(contract.contexts)) {
+    const found = producers.get(context) ?? [];
+    if (found.length !== 1) {
+      problems.push(`"${context}" is reported by ${found.length === 0
+        ? 'no job: every pull request would wait for it'
+        : `${found.length} jobs (${found.map(({ file, id }) => `${file} ${id}`).join(', ')}): one could stand in for another`}`);
+      continue;
+    }
+    const [{ file, id, job, on }] = found;
+    for (const problem of [...triggerProblems(on, contract.branch), ...jobProblems(job)]) {
+      problems.push(`"${context}" (${file}, job ${id}): ${problem}`);
+    }
+  }
+  return problems;
+}
+
+/** Compare the contract with the answer of GET /repos/{owner}/{repo}/rules/branches/{branch}. */
+export function compareLive(contract, rules) {
+  const required = rules.filter((rule) => rule.type === 'required_status_checks')
+    .flatMap((rule) => rule.parameters.required_status_checks);
+  const { missing, unexpected } = compareExact(contract.contexts, [...new Set(required.map((check) => check.context))]);
+  return {
+    problems: [
+      ...missing.map((name) => `"${name}" is in the contract but not required on GitHub`),
+      ...unexpected.map((name) => `"${name}" is required on GitHub but not in the contract`),
+    ],
+    // GitHub: anyone with write access can set a status of that name unless a source is chosen.
+    anySource: required.filter((check) => !check.integration_id).map((check) => check.context),
+  };
+}
+
+export function readRepository(root) {
+  const directory = path.join(root, WORKFLOWS);
+  return {
+    contract: JSON.parse(readFileSync(path.join(root, CONTRACT), 'utf8')),
+    workflows: Object.fromEntries(readdirSync(directory).filter((file) => /\.ya?ml$/.test(file)).sort()
+      .map((file) => [file, readFileSync(path.join(directory, file), 'utf8')])),
+  };
+}
+
+export function main(argv, { root = repositoryRoot, out = process.stdout } = {}) {
+  const live = argv[0] === '--live' && argv.length === 2;
+  if (argv.length > 0 && !live) {
+    out.write('usage: node scripts/check-required-checks.js [--live <rules.json>]\n');
+    return 2;
+  }
+  const { contract, workflows } = readRepository(root);
+  const problems = checkRequired(contract, workflows);
+  if (live) {
+    const result = compareLive(contract, JSON.parse(readFileSync(argv[1], 'utf8')));
+    problems.push(...result.problems);
+    if (result.anySource.length > 0) {
+      out.write(`note: ${result.anySource.length} required check(s) accept a result from any source; choose GitHub Actions in the ruleset to bind them\n`);
+    }
+  }
+  for (const problem of problems) out.write(`✖ ${problem}\n`);
+  out.write(problems.length === 0
+    ? `Required checks OK: ${contract.contexts.length} names, each reported by one job that always runs and can fail${live ? '; GitHub requires the same names' : ''}.\n`
+    : `Required checks: ${problems.length} problem(s).\n`);
+  return problems.length === 0 ? 0 : 1;
+}
+
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : null;
+if (invokedPath === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));

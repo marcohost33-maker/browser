@@ -58,6 +58,10 @@ jobs:
       - name: record what this platform's filesystem adapter offers
         run: node spike/activation-store/harness/platform-probe.mjs
       - name: store, model and crash-matrix tests
+        env:
+          # Rebuilds the committed crash report and compares it byte for byte. The
+          # model has no platform in it, so one platform is enough.
+          ACTIVATION_MATRIX_FULL: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: node --test "tests/activation/*.test.js"
       - name: real-filesystem process crashes for every scenario
         run: node spike/activation-store/crash-matrix.mjs --real-fs-only
