@@ -8,14 +8,23 @@ import { networkInterfaces } from 'node:os';
 
 const open = [];
 
+// Channels that send datagrams. ICE does not send from a routable interface to loopback.
+const STUN = new Set(['webRtcStun', 'blankFrameWebRtc', 'blankWindowWebRtc', 'blobWindowWebRtc']);
+const QUIC = new Set(['webTransport']);
+export const OVER_UDP = STUN.size + QUIC.size;
+
+function routableAddress() {
+  const address = Object.values(networkInterfaces()).flat()
+    .find((entry) => entry.family === 'IPv4' && !entry.internal)?.address;
+  assert.ok(address, 'the WebRTC channels need a non-loopback IPv4 interface');
+  return address;
+}
+
 /** An endpoint that only this channel knows. */
 export async function listenFor(channel) {
   const endpoint = { contacts: 0, requests: 0 };
-  if (channel === 'webRtcStun') {
-    // ICE does not send from a routable interface to loopback.
-    const address = Object.values(networkInterfaces()).flat()
-      .find((entry) => entry.family === 'IPv4' && !entry.internal)?.address;
-    assert.ok(address, 'the WebRTC channel needs a non-loopback IPv4 interface');
+  if (STUN.has(channel) || QUIC.has(channel)) {
+    const address = STUN.has(channel) ? routableAddress() : '127.0.0.1';
     const socket = dgram.createSocket('udp4');
     socket.on('message', () => { endpoint.contacts += 1; endpoint.requests += 1; });
     await new Promise((resolve) => { socket.bind(0, address, resolve); });

@@ -17,14 +17,21 @@
     },
     {
       "file": "tests/e2e/browser-egress.e2e.test.js",
-      "test": "control: without both policies every channel reaches the foreign endpoint",
+      "test": "control: without a policy every channel reaches the foreign endpoint",
       "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
       "ci": "runs",
       "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
     },
     {
       "file": "tests/e2e/browser-egress.e2e.test.js",
-      "test": "CSP alone refuses the request channels, but not navigation, preconnect and WebRTC",
+      "test": "CSP alone refuses the request channels, but not navigation, download, preconnect and WebRTC",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "Connection-Allowlist alone leaves no channel open, in workers and in documents without headers of their own as well",
       "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
       "ci": "runs",
       "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
@@ -32,6 +39,13 @@
     {
       "file": "tests/e2e/browser-egress.e2e.test.js",
       "test": "the served headers leave no channel open, not even a bare connection",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "the served headers keep the browser from asking for a foreign name, which CSP alone does not",
       "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
       "ci": "runs",
       "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
@@ -59,7 +73,7 @@
     },
     {
       "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
-      "test": "control: in the same box with the network of the host every channel reaches the foreign endpoint",
+      "test": "control: in the same box with the network of the host the channels reach the foreign endpoint",
       "runs_when": "BROWSER_BIN names Chromium or Chrome, on Linux with bubblewrap and user namespaces",
       "ci": "runs",
       "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
@@ -94,7 +108,7 @@
     },
     {
       "file": "tests/e2e/outer-sandbox-electron.e2e.test.js",
-      "test": "control: in the box with the network of the host every channel but preconnect gets out",
+      "test": "control: in the box with the network of the host the channels get out",
       "runs_when": "ELECTRON_BIN names an unpacked Electron release below /opt, on Linux with bubblewrap and user namespaces",
       "ci": "skipped",
       "covered_by": "runtime-eval-ci runs this file with --no-skips whenever the box, the runtime harness, the headers or tests/e2e change"

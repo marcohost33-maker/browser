@@ -17,7 +17,7 @@ import { buildHardenedHeaderMap } from '../../src/security/header-values.js';
 import { noBox, noLimits, openTogether } from './runner/box-support.mjs';
 import { connect } from './runner/chromium-pipe.mjs';
 import { countContacts } from './runner/egress-channels.mjs';
-import { closeEndpoints } from './runner/foreign-endpoints.mjs';
+import { closeEndpoints, OVER_UDP } from './runner/foreign-endpoints.mjs';
 
 const ELECTRON = process.env.ELECTRON_BIN;
 const skip = ELECTRON ? noBox : 'set ELECTRON_BIN to the binary of an unpacked Electron release below /opt';
@@ -58,6 +58,7 @@ async function openApplication({ headers = {}, network } = {}) {
       resource('headers.json', Buffer.from(JSON.stringify(headers))),
       resource('egress.html', Buffer.from(page)),
       resource('egress.js', script),
+      resource('egress-worker.js', readFileSync(path.join(FIXTURES, 'egress-worker.js'))),
     ],
   });
   const { send } = connect({
@@ -70,9 +71,12 @@ async function openApplication({ headers = {}, network } = {}) {
   return {
     ...box,
     call,
-    async openPage() {
-      const opened = await call('Page.open');
-      return { evaluate: (expression) => call('Page.evaluate', { page: opened, expression }) };
+    async openPage(fragment = '') {
+      const page = await call('Page.open', { fragment });
+      return {
+        evaluate: (expression) => call('Page.evaluate', { page, expression }),
+        close: () => call('Page.close', { page }),
+      };
     },
   };
 }
@@ -100,13 +104,15 @@ after(async () => {
   await Promise.all(Object.values(boxes).map((box) => box.stop()));
 });
 
-test('control: in the box with the network of the host every channel but preconnect gets out', { skip }, async (t) => {
+// Silent without any policy, so for these channels the tests below show nothing.
+const SILENT = ['linkPreconnect', 'icon', 'manifest'];
+
+test('control: in the box with the network of the host the channels get out', { skip }, async (t) => {
   const { electron, chrome } = await boxes.open.call('App.versions');
   t.diagnostic(`Electron ${electron}, Chromium ${chrome}`);
   const contacts = await countContacts(boxes.open.openPage);
-  assert.equal(Object.keys(contacts).length, 20);
-  // Silent without any policy, so for this channel the tests below show nothing.
-  assert.deepEqual(Object.keys(contacts).filter((channel) => contacts[channel] === 0), ['linkPreconnect']);
+  assert.equal(Object.keys(contacts).length, 44);
+  assert.deepEqual(Object.keys(contacts).filter((channel) => contacts[channel] === 0), SILENT);
 });
 
 test('without the network of the host nothing gets out, although Electron tries', { skip }, async (t) => {
@@ -114,10 +120,9 @@ test('without the network of the host nothing gets out, although Electron tries'
   const contacts = await countContacts(boxes.closed.openPage);
   const { counters } = boxes.closed.observe();
   assert.deepEqual(reached(contacts), []);
-  // Neither preconnect nor WebRTC, which finds no interface, opens a connection.
   const attempts = counters.Tcp.ActiveOpens - before.Tcp.ActiveOpens;
   t.diagnostic(`${attempts} connection attempts in the box, 0 contacts outside`);
-  assert.ok(attempts >= Object.keys(contacts).length - 2, `${attempts} attempts`);
+  assert.ok(attempts >= Object.keys(contacts).length - OVER_UDP - SILENT.length, `${attempts} attempts`);
 });
 
 test('the served headers alone close every channel under the scheme of an application', { skip }, async () => {

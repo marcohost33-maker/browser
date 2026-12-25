@@ -19,7 +19,7 @@ import { openBox, PACKAGE_FOLDER } from '../../spike/outer-sandbox/box.js';
 import { noBox, noLimits, openTogether } from './runner/box-support.mjs';
 import { chromiumSwitches, connect } from './runner/chromium-pipe.mjs';
 import { countContacts } from './runner/egress-channels.mjs';
-import { closeEndpoints } from './runner/foreign-endpoints.mjs';
+import { closeEndpoints, OVER_UDP } from './runner/foreign-endpoints.mjs';
 
 const BROWSER = process.env.BROWSER_BIN;
 const skip = BROWSER ? noBox : 'set BROWSER_BIN to an installed Chromium or Chrome';
@@ -56,8 +56,9 @@ async function openBrowser({ resources = PACKAGE, network } = {}) {
     gone: box.ended.then(({ code, signal, stderr }) => `the browser ended (${signal ?? code}): ${stderr.slice(-2000)}`),
     log: () => '',
   });
-  async function openPage() {
-    const tab = await pipe.open(`file://${PACKAGE_FOLDER}/index.html`);
+  async function openPage(fragment = '') {
+    const tab = await pipe.open(`file://${PACKAGE_FOLDER}/index.html${fragment}`);
+    if (fragment) return tab;
     const deadline = Date.now() + 10_000;
     while (await tab.evaluate('typeof window.egress').catch(() => 'no document') !== 'object') {
       assert.ok(Date.now() < deadline, 'the fixture script did not run');
@@ -78,11 +79,14 @@ after(async () => {
   await Promise.all(Object.values(boxes).map((box) => box.stop()));
 });
 
-test('control: in the same box with the network of the host every channel reaches the foreign endpoint', { skip }, async (t) => {
+// A page of a file has no origin that could own a worker or a blob in another window.
+const SILENT = ['worker', 'sharedWorker', 'serviceWorker', 'blobWindowWebRtc'];
+
+test('control: in the same box with the network of the host the channels reach the foreign endpoint', { skip }, async (t) => {
   t.diagnostic((await boxes.open.send('Browser.getVersion')).product);
   const contacts = await countContacts(boxes.open.openPage);
-  assert.deepEqual(Object.keys(contacts).filter((channel) => contacts[channel] === 0), []);
-  assert.equal(Object.keys(contacts).length, 20);
+  assert.deepEqual(Object.keys(contacts).filter((channel) => contacts[channel] === 0), SILENT);
+  assert.equal(Object.keys(contacts).length, 44);
 });
 
 test('no channel leaves the box, although the browser tries', { skip }, async (t) => {
@@ -91,10 +95,10 @@ test('no channel leaves the box, although the browser tries', { skip }, async (t
   const { counters, interfaces, routes } = boxes.closed.observe();
   assert.deepEqual(Object.keys(contacts).filter((channel) => contacts[channel] > 0), []);
   // The kernel counted the attempts in the box: silence outside is not silence inside.
-  // All channels but WebRTC, which finds no interface to send from, open a connection.
+  // Channels over UDP open no connection; WebRTC does not even find an interface.
   const attempts = counters.Tcp.ActiveOpens - before.Tcp.ActiveOpens;
   t.diagnostic(`${attempts} connection attempts in the box, 0 contacts outside`);
-  assert.ok(attempts >= Object.keys(contacts).length - 1, `${attempts} attempts`);
+  assert.ok(attempts >= Object.keys(contacts).length - OVER_UDP - SILENT.length, `${attempts} attempts`);
   assert.deepEqual({ interfaces, routes }, { interfaces: ['lo'], routes: [] });
 });
 

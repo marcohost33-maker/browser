@@ -3,33 +3,38 @@
 //
 // Nothing here blocks anything, on purpose. What stops the page has to be the box, or the
 // headers in headers.json. The test drives it over descriptors 3 and 4 with the messages
-// of Chromium's DevTools pipe: Page.open and Page.evaluate.
+// of Chromium's DevTools pipe: Page.open, Page.evaluate and Page.close.
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, protocol } = require('electron');
 
-const FILES = { '/': ['egress.html', 'text/html'], '/egress.js': ['egress.js', 'text/javascript'] };
+const FILES = {
+  '/': ['egress.html', 'text/html'],
+  '/egress.js': ['egress.js', 'text/javascript'],
+  '/egress-worker.js': ['egress-worker.js', 'text/javascript'],
+};
 const headers = JSON.parse(fs.readFileSync(path.join(__dirname, 'headers.json'), 'utf8'));
 const windows = [];
 
 app.disableHardwareAcceleration();
 app.on('window-all-closed', () => {});
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, allowServiceWorkers: true } },
 ]);
 
 const methods = {
   'App.versions': () => process.versions,
-  async 'Page.open'() {
+  async 'Page.open'({ fragment }) {
     const window = new BrowserWindow({
       show: false,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true },
     });
-    await window.loadURL('app://local/');
+    await window.loadURL(`app://local/${fragment}`);
     return windows.push(window) - 1;
   },
+  'Page.close': ({ page }) => windows[page].destroy(),
   'Page.evaluate': ({ page, expression }) => windows[page].webContents.executeJavaScript(expression, true),
 };
 
