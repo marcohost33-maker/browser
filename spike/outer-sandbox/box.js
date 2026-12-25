@@ -74,6 +74,9 @@ export function planBox({
     'systemd-run', ...(superuser ? [] : ['--user']), '--scope', '--quiet', '--collect',
     `--property=MemoryMax=${cgroup.memoryBytes}`,
     '--property=MemorySwapMax=0',
+    // Out of memory ends the whole box at once. The default depends on the machine, and
+    // the kernel alone would pick one process and leave the rest running.
+    '--property=OOMPolicy=kill',
     `--property=TasksMax=${cgroup.tasks}`,
     `--property=CPUQuota=${cgroup.cpuPercent}%`,
     // Still ends the box when the supervisor is stuck.
@@ -91,7 +94,7 @@ export function planBox({
     '--unshare-user', '--uid', INNER_ID, '--gid', INNER_ID,
     '--unshare-ipc', '--unshare-pid', '--unshare-uts', '--unshare-cgroup',
     ...(network === 'none' ? ['--unshare-net'] : []),
-    '--hostname', 'box', '--die-with-parent', '--new-session',
+    '--hostname', 'box', '--chdir', '/tmp', '--die-with-parent', '--new-session',
     '--clearenv', '--setenv', 'HOME', '/tmp', '--setenv', 'PATH', '/usr/bin', '--setenv', 'LANG', 'C.UTF-8',
     '--ro-bind', '/usr', '/usr',
     '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
@@ -122,9 +125,14 @@ export async function openBox(options) {
   const expected = { hostNamespaces: namespacesOf('self'), uid, cgroup, network: options.network ?? 'none' };
   const child = spawn(argv[0], argv.slice(1), {
     stdio: ['ignore', 'pipe', 'pipe', ...Array(FIRST_RESOURCE - 3 + resources.length).fill('pipe')],
-    // systemd-run --user finds the manager of the account here; a service has no login
-    // session that would have set it. The program itself gets an empty environment.
-    env: { XDG_RUNTIME_DIR: `/run/user/${process.getuid()}`, ...process.env },
+    // Nothing else of ours, no token for example: --clearenv only empties the environment
+    // of the program, and the program can read that of bubblewrap in /proc/1/environ.
+    // systemd-run --user finds the manager of the account in XDG_RUNTIME_DIR; a service
+    // has no login session that would have set it.
+    env: {
+      PATH: process.env.PATH,
+      XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid()}`,
+    },
   });
   const output = { stdout: '', stderr: '' };
   for (const name of ['stdout', 'stderr']) {

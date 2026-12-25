@@ -101,6 +101,13 @@
     },
     {
       "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the program sees no environment, process or session of the host",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
       "test": "scratch space, open files and time end where the limits say",
       "runs_when": "Linux with bubblewrap and user namespaces",
       "ci": "runs",
@@ -143,7 +150,7 @@
     },
     {
       "file": "tests/e2e/outer-sandbox.e2e.test.js",
-      "test": "memory ends at its limit, inside the box",
+      "test": "memory ends at its limit, and the whole box with it",
       "runs_when": "Linux with bubblewrap and user namespaces, and systemd with cgroup v2",
       "ci": "runs",
       "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"

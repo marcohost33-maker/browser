@@ -1,19 +1,28 @@
 // Can this machine build the outer box? The answer is a reason to skip, or false. In CI
 // tests/expected-skips.json does not accept the skip, so a missing tool fails there.
-import { openBox } from '../../../spike/outer-sandbox/box.js';
+//
+// Asked of the tools directly and not of spike/outer-sandbox: a defect there has to fail
+// a test, not to look like a machine without bubblewrap.
+import { spawnSync } from 'node:child_process';
 
 export const BASIC = Object.freeze({ seconds: 20, openFiles: 4096, scratchBytes: 16 << 20, cgroup: null });
 export const CGROUP = Object.freeze({ memoryBytes: 64 << 20, tasks: 32, cpuPercent: 50 });
 
-async function reasonAgainst(limits) {
-  try {
-    await (await openBox({ program: '/usr/bin/true', limits })).ended;
-    return false;
-  } catch (error) {
-    return error.message.split('\n')[0];
-  }
+function reasonAgainst(command, ...args) {
+  if (process.platform !== 'linux') return 'needs Linux';
+  const { status, error, stderr } = spawnSync(command, args, {
+    encoding: 'utf8',
+    env: { XDG_RUNTIME_DIR: `/run/user/${process.getuid()}`, ...process.env },
+  });
+  return status !== 0 && `needs ${command}: ${(error?.message ?? stderr).trim().split('\n')[0]}`;
 }
 
-export const [noBox, noLimits] = await Promise.all([
-  reasonAgainst(BASIC), reasonAgainst({ ...BASIC, cgroup: CGROUP }),
-]);
+const superuser = process.getuid?.() === 0;
+const bwrap = ['bwrap', '--unshare-user', '--unshare-net', '--ro-bind', '/', '/', 'true'];
+
+export const noBox = superuser
+  ? reasonAgainst('setpriv', '--reuid=65534', '--regid=65534', '--clear-groups', ...bwrap)
+  : reasonAgainst(...bwrap);
+export const noLimits = noBox || reasonAgainst(
+  'systemd-run', ...(superuser ? [] : ['--user']), '--scope', '--quiet', '--property=MemoryMax=64M', 'true',
+);

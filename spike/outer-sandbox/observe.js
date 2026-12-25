@@ -85,18 +85,15 @@ export function readControlGroup(pid) {
       throw error;
     }
   };
-  const events = (name) => Object.fromEntries((file(name) ?? '').split('\n').filter(Boolean)
-    .map((line) => line.split(' ')).map(([key, value]) => [key, Number(value)]));
   return {
     group,
     memoryMax: file('memory.max'),
     swapMax: file('memory.swap.max'),
+    endsTogether: file('memory.oom.group'),
     tasksMax: file('pids.max'),
     cpuMax: file('cpu.max'),
-    memoryPeak: Number(file('memory.peak')),
     tasksPeak: Number(file('pids.peak')),
-    memoryEvents: events('memory.events'),
-    tasksEvents: events('pids.events'),
+    refusedTasks: Number(/^max (\d+)$/m.exec(file('pids.events'))?.[1]),
   };
 }
 
@@ -169,6 +166,7 @@ export function problemsOf(observation, expected) {
     const limits = [
       ['memory', controlGroup?.memoryMax, String(memoryBytes)],
       ['swap', controlGroup?.swapMax, '0'],
+      ['out-of-memory group', controlGroup?.endsTogether, '1'],
       ['tasks', controlGroup?.tasksMax, String(tasks)],
       ['cpu', String((quota * 100) / period), String(cpuPercent)],
     ];

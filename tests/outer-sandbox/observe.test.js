@@ -39,7 +39,7 @@ function box(change = () => {}) {
     mounts: parseMounts(MOUNTS),
     interfaces: ['lo'],
     routes: [],
-    controlGroup: { memoryMax: '67108864', swapMax: '0', tasksMax: '32', cpuMax: '7000 100000' },
+    controlGroup: { memoryMax: '67108864', swapMax: '0', endsTogether: '1', tasksMax: '32', cpuMax: '7000 100000' },
   };
   change(observation);
   return observation;
@@ -85,6 +85,9 @@ const DEFECTS = {
   'no control group': [(observation) => { observation.controlGroup = null; }, 'the memory limit is missing instead of 67108864'],
   'more memory': [({ controlGroup }) => { controlGroup.memoryMax = 'max'; }, 'the memory limit is max instead of 67108864'],
   swap: [({ controlGroup }) => { controlGroup.swapMax = null; }, 'the swap limit is missing instead of 0'],
+  'survivors of an out-of-memory': [
+    ({ controlGroup }) => { controlGroup.endsTogether = '0'; }, 'the out-of-memory group limit is 0 instead of 1',
+  ],
   'more tasks': [({ controlGroup }) => { controlGroup.tasksMax = '33'; }, 'the tasks limit is 33 instead of 32'],
   'more cpu': [({ controlGroup }) => { controlGroup.cpuMax = 'max 100000'; }, 'the cpu limit is NaN instead of 7'],
 };

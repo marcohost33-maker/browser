@@ -42,6 +42,19 @@ test('nothing the program writes outlives the box, and it holds no descriptor of
   assert.deepEqual(stdout.trim().split('\n'), ['/dev/shm', '/tmp', '0 1 2 3 4']);
 });
 
+test('the program sees no environment, process or session of the host', { skip: noBox }, async (t) => {
+  process.env.HOST_ONLY_MARKER = 'a value of the supervisor';
+  t.after(() => { delete process.env.HOST_ONLY_MARKER; });
+  const { stdout } = await run(`
+    env | sort
+    cat /proc/[0-9]*/environ | tr '\\0' '\\n' | grep -c HOST_ONLY_MARKER
+    echo /proc/[0-9]*
+    [ "$(cut -d' ' -f6 /proc/self/stat)" != 0 ] && echo 'a session of its own'`);
+  assert.deepEqual(stdout.trim().split('\n'), [
+    'HOME=/tmp', 'LANG=C.UTF-8', 'PATH=/usr/bin', 'PWD=/tmp', '0', '/proc/1 /proc/2', 'a session of its own',
+  ]);
+});
+
 test('scratch space, open files and time end where the limits say', { skip: noBox }, async () => {
   const limits = { ...BASIC, openFiles: 64, scratchBytes: 1 << 20 };
   const { stdout } = await run('ulimit -Hn; head -c 9000000 /dev/zero > /tmp/file 2>/dev/null; wc -c < /tmp/file', { limits });
@@ -146,15 +159,12 @@ test('a box that is not what was asked for is refused before the program starts'
   }
 });
 
-test('memory ends at its limit, inside the box', { skip: noLimits }, async () => {
-  const box = await shell('tail /dev/zero; echo "ended with $?"; sleep 60', { limits: { ...BASIC, cgroup: CGROUP } });
-  const group = await until(() => {
-    const { controlGroup } = box.observe();
-    return controlGroup.memoryEvents.oom_kill > 0 && controlGroup;
-  }, 'the kernel to end the program');
-  assert.ok(group.memoryPeak <= CGROUP.memoryBytes, `${group.memoryPeak}`);
-  assert.deepEqual(box.problems(), []);
-  assert.match((await box.stop()).stdout, /ended with 137/);
+test('memory ends at its limit, and the whole box with it', { skip: noLimits }, async () => {
+  const script = 'head -c 200000000 /dev/zero | tail -c 150000000 | wc -c; echo survived'; // tail keeps 150 MB
+  const control = await run(script);
+  assert.equal(control.stdout, '150000000\nsurvived\n');
+  const limited = await run(script, { limits: { ...BASIC, cgroup: CGROUP } });
+  assert.deepEqual([limited.signal, limited.timedOut, limited.stdout], ['SIGKILL', false, '']);
 });
 
 test('the number of processes ends at its limit, inside the box', { skip: noLimits }, async () => {
@@ -170,7 +180,7 @@ except OSError as error:
 time.sleep(60)`, { ...BASIC, cgroup: CGROUP });
   const group = await until(() => {
     const { controlGroup } = box.observe();
-    return controlGroup.tasksEvents.max > 0 && controlGroup;
+    return controlGroup.refusedTasks > 0 && controlGroup;
   }, 'the kernel to refuse a process');
   assert.ok(group.tasksPeak <= CGROUP.tasks, `${group.tasksPeak}`);
   assert.match((await box.stop()).stdout, /^refused after \d+ 11$/m); // EAGAIN

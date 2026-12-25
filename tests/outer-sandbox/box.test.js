@@ -27,7 +27,7 @@ test('limits have to be given; leaving out the control group has to be said', ()
   const { argv } = plan({ limits: { ...LIMITS, cgroup: { memoryBytes: 4096, tasks: 5, cpuPercent: 50 } } });
   assert.deepEqual(argv.slice(0, argv.indexOf('--')), [
     'systemd-run', '--user', '--scope', '--quiet', '--collect', '--property=MemoryMax=4096', '--property=MemorySwapMax=0',
-    '--property=TasksMax=5', '--property=CPUQuota=50%', '--property=RuntimeMaxSec=15',
+    '--property=OOMPolicy=kill', '--property=TasksMax=5', '--property=CPUQuota=50%', '--property=RuntimeMaxSec=15',
   ]);
 });
 
