@@ -65,7 +65,8 @@ capability approval, secure updates, safe extraction or runtime isolation.
   accounts, devices, descriptors and package bytes;
 - a cold review found eight defects, two of them serious; all are fixed, each with a test;
 - Electron 45.8.2 runs in the box without a display and passes the ADR-006 harness with
-  every control exercised (`runtime-eval-ci`, first Linux result).
+  every control exercised (`runtime-eval-ci`, first Linux result); the same harness passes
+  on Windows Server 2025, without a box.
 
 ### Supply-chain and evidence foundation
 
@@ -245,8 +246,8 @@ The next implementation should be small and evidence-producing:
 3. extend the initial TUF harness with raw parsing, delegated publishers,
    differential evidence and atomic persistence/activation;
 4. implement the package verifier only after the exact container/signed-byte decision;
-5. measure the Electron harness on Windows again (its hang control could not observe
-   anything before 2026-12-25), and start the CEF exit criteria (#23);
+5. record the CEF exit criteria and an Electron patch policy (#23); the harness of ADR-006
+   passes on Windows and Linux with every control exercised;
 6. admit no third-party package and make no T3 claim before independent security evidence.
 
 ## Production-readiness statement

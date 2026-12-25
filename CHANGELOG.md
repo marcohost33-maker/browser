@@ -44,7 +44,9 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   Entscheidung.
 - `runtime-eval-ci`: das Electron-Geruest aus ADR-006 (Electron 45.8.2, per SHA-256
   gepinnt) laeuft auf Linux in der Box, ohne Bildschirm und mit allen Kontrollen
-  ausgefuehrt; 44 Kanaele unter eigenem Schema, 41 davon mit Kontrolle. Die beiden
+  ausgefuehrt; 44 Kanaele unter eigenem Schema, 41 davon mit Kontrolle. Auf Windows
+  Server 2025 besteht das Geruest ebenfalls mit allen Kontrollen; der Haenger und der Start
+  eines fremden Programms werden dort erstmals nachweislich erkannt. Die beiden
   Exfiltrations-Tests aus #11 laufen damit erstmals in der CI. Keine Runtime-Wahl.
 - Spike `spike/consent-surface/`: Vertrag fuer Namen, die ein Paket sich selbst gibt,
   und Entscheidungsautomat fuer "Erlauben". Keine Entscheidung ueber Capabilities.
