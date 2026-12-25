@@ -1,8 +1,8 @@
 // Issue #11 (M1B/M1D), ASI02 half: real-browser exfiltration E2E test.
 //
-// Skipped by `npm test` unless the Electron spike is installed. In CI the same question
-// is answered by browser-egress.e2e.test.js with the Chrome of the runner image; this
-// probe adds the custom scheme of a packaged application.
+// Skipped by `npm test` unless the Electron spike is installed or ELECTRON_BIN is set, as
+// in runtime-eval-ci. For Chrome the same question is answered by
+// browser-egress.e2e.test.js; this probe adds the custom scheme of a packaged application.
 //
 // This spawns Electron (see tests/e2e/runner/run-exfil-probe.cjs for the full
 // rationale) to prove, with a real Chromium instance, that a script which got
@@ -23,6 +23,8 @@ const SPIKE_ELECTRON_DIR = path.join(REPO_ROOT, 'spike', 'runtime-eval', 'harnes
 const RUNNER = path.join(__dirname, 'runner', 'run-exfil-probe.cjs');
 
 function electronBinaryOrNull() {
+  // runtime-eval-ci names the release that it has downloaded and checked.
+  if (process.env.ELECTRON_BIN) return process.env.ELECTRON_BIN;
   try {
     // The npm `electron` package's main export, required from plain Node
     // (not from inside Electron itself), resolves to the path of the bundled
@@ -37,7 +39,12 @@ function electronBinaryOrNull() {
 const electronPath = electronBinaryOrNull();
 
 function runProbe(mode) {
-  const r = spawnSync(electronPath, [RUNNER, `--mode=${mode}`], {
+  const r = spawnSync(electronPath, [
+    ...(process.platform === 'linux' && !process.env.DISPLAY ? ['--ozone-platform=headless'] : []),
+    // The Chromium sandbox refuses to start for the superuser. CSP does not depend on it.
+    ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
+    RUNNER, `--mode=${mode}`,
+  ], {
     cwd: SPIKE_ELECTRON_DIR,
     encoding: 'utf8',
     timeout: 30000,
@@ -53,7 +60,7 @@ function runProbe(mode) {
 
 const skipReason = electronPath
   ? false
-  : 'Electron binary not found under spike/runtime-eval/harness/electron/node_modules — real-browser E2E cannot run without it (run `npm install` in that spike dir first)';
+  : 'Electron binary not found under spike/runtime-eval/harness/electron/node_modules — real-browser E2E cannot run without it (run `npm install` in that spike dir first, or set ELECTRON_BIN)';
 
 test(
   'ASI02 exfil E2E: real Chromium blocks a fetch to a non-allowlisted origin via the served connect-src',

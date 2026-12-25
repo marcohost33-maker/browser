@@ -26,3 +26,17 @@ export const noBox = superuser
 export const noLimits = noBox || reasonAgainst(
   'systemd-run', ...(superuser ? [] : ['--user']), '--scope', '--quiet', '--property=MemoryMax=64M', 'true',
 );
+
+/**
+ * Open several boxes at once: {name: open} becomes {name: box}. If one fails, the others
+ * are ended first. Left open, they would keep the test process waiting for their limit.
+ */
+export async function openTogether(openers) {
+  const results = await Promise.allSettled(Object.values(openers).map((open) => open()));
+  const failure = results.find(({ status }) => status === 'rejected');
+  if (failure) {
+    await Promise.all(results.map(({ value }) => value?.stop()));
+    throw failure.reason;
+  }
+  return Object.fromEntries(Object.keys(openers).map((name, index) => [name, results[index].value]));
+}

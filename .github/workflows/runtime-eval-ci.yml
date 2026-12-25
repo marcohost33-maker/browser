@@ -1,0 +1,75 @@
+# runtime-eval-ci — the Electron harness of ADR-006 inside the outer box (WS-5).
+#
+# Downloads the Electron release that spike/runtime-eval/harness/electron/release.json
+# pins by SHA-256 and runs, without a display and with the sandbox of Chromium on:
+#   - the harness with its payload: every control has to be exercised and passed
+#   - twenty ways out of a page under an application scheme: in the box, and with the
+#     served headers alone (ADR-011), each against a control
+#   - the exfiltration probe of issue #11, outside the box
+#
+# ADVISORY (not a required check): both triggers are path-filtered, so this posts no
+# status on unrelated pull requests and must NOT be added to branch protection as
+# required. No runtime is selected here; ADR-006 stays open.
+name: runtime-eval-ci
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "spike/runtime-eval/**"
+      - "spike/outer-sandbox/**"
+      - "src/security/**"
+      - "tests/e2e/**"
+      - ".github/workflows/runtime-eval-ci.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "spike/runtime-eval/**"
+      - "spike/outer-sandbox/**"
+      - "src/security/**"
+      - "tests/e2e/**"
+      - ".github/workflows/runtime-eval-ci.yml"
+
+permissions: {}
+
+concurrency:
+  group: runtime-eval-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  electron:
+    name: Electron in the outer box
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
+        with:
+          node-version: "22.23.1"
+      - name: install the pinned Electron release
+        run: |
+          set -euo pipefail
+          read -r version asset sha256 < <(node -p "const { version, asset, sha256 } = require('./spike/runtime-eval/harness/electron/release.json'); [version, asset, sha256].join(' ')")
+          archive="$RUNNER_TEMP/electron.zip"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 --output "$archive" \
+            "https://github.com/electron/electron/releases/download/v${version}/${asset}"
+          echo "${sha256}  ${archive}" | sha256sum --check --strict
+          sudo mkdir /opt/electron
+          sudo unzip -q "$archive" -d /opt/electron
+          # The box shares folders below /opt. Outside it Chromium needs its setuid helper,
+          # because Ubuntu refuses unprivileged user namespaces to unknown programs.
+          sudo chmod -R a+rX /opt/electron
+          sudo chmod 4755 /opt/electron/chrome-sandbox
+      - name: prepare the machine for the outer sandbox
+        run: spike/outer-sandbox/prepare-ubuntu.sh
+      - name: harness, egress and exfiltration tests with Electron
+        env:
+          ELECTRON_BIN: /opt/electron/electron
+        run: >-
+          node scripts/run-tests.js --no-skips
+          tests/e2e/outer-sandbox-electron.e2e.test.js
+          tests/e2e/exfil-connect-src.e2e.test.js

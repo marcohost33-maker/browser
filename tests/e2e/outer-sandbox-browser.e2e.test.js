@@ -16,14 +16,14 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { openActivationStore } from '../../spike/activation-store/activation-store.js';
 import { openBox, PACKAGE_FOLDER } from '../../spike/outer-sandbox/box.js';
-import { BASIC, noBox, noLimits } from './runner/box-support.mjs';
+import { noBox, noLimits, openTogether } from './runner/box-support.mjs';
 import { chromiumSwitches, connect } from './runner/chromium-pipe.mjs';
-import { closeEndpoints, listenFor } from './runner/foreign-endpoints.mjs';
+import { countContacts } from './runner/egress-channels.mjs';
+import { closeEndpoints } from './runner/foreign-endpoints.mjs';
 
 const BROWSER = process.env.BROWSER_BIN;
 const skip = BROWSER ? noBox : 'set BROWSER_BIN to an installed Chromium or Chrome';
 
-const WATCH_MS = 3_000; // as in browser-egress.e2e.test.js
 const LIMITS = {
   seconds: 60,
   openFiles: 8192,
@@ -68,21 +68,10 @@ async function openBrowser({ resources = PACKAGE, network } = {}) {
   return { ...box, ...pipe, openPage };
 }
 
-/** Run every channel in a tab of its own: {channel: contacts}. */
-async function measure(browser) {
-  const names = await (await browser.openPage()).evaluate('egress.names');
-  return Object.fromEntries(await Promise.all(names.map(async (channel) => {
-    const [endpoint, tab] = await Promise.all([listenFor(channel), browser.openPage()]);
-    await tab.evaluate(`egress.start(${JSON.stringify(channel)}, ${JSON.stringify(endpoint.url)})`);
-    await sleep(WATCH_MS);
-    return [channel, endpoint.contacts];
-  })));
-}
-
-const boxes = {};
+let boxes = {};
 before(async () => {
   if (skip) return;
-  [boxes.open, boxes.closed] = await Promise.all([openBrowser({ network: 'host' }), openBrowser()]);
+  boxes = await openTogether({ open: () => openBrowser({ network: 'host' }), closed: () => openBrowser() });
 });
 after(async () => {
   closeEndpoints();
@@ -91,14 +80,14 @@ after(async () => {
 
 test('control: in the same box with the network of the host every channel reaches the foreign endpoint', { skip }, async (t) => {
   t.diagnostic((await boxes.open.send('Browser.getVersion')).product);
-  const contacts = await measure(boxes.open);
+  const contacts = await countContacts(boxes.open.openPage);
   assert.deepEqual(Object.keys(contacts).filter((channel) => contacts[channel] === 0), []);
   assert.equal(Object.keys(contacts).length, 20);
 });
 
 test('no channel leaves the box, although the browser tries', { skip }, async (t) => {
   const before = boxes.closed.observe().counters;
-  const contacts = await measure(boxes.closed);
+  const contacts = await countContacts(boxes.closed.openPage);
   const { counters, interfaces, routes } = boxes.closed.observe();
   assert.deepEqual(Object.keys(contacts).filter((channel) => contacts[channel] > 0), []);
   // The kernel counted the attempts in the box: silence outside is not silence inside.

@@ -54,17 +54,8 @@ jobs:
           retention-days: 90
       - name: CSP, endpoint and security-header fail-closed gate
         run: npm run csp:check
-      # tests/e2e/outer-sandbox*: an ordinary account builds the box, so the superuser
-      # only prepares the machine. The profile allows bubblewrap user namespaces, and the
-      # account's own systemd manager sets the limits.
       - name: prepare the machine for the outer sandbox
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends bubblewrap
-          sudo apparmor_parser --replace --skip-cache spike/outer-sandbox/bwrap.apparmor
-          sudo loginctl enable-linger "$(id -un)"
-          sudo systemctl start "user@$(id -u).service"
+        run: spike/outer-sandbox/prepare-ubuntu.sh
       # scripts/run-tests.js compares the run with the test files git knows and with
       # tests/expected-skips.json; `node --test` alone is green for an empty file.
       # BROWSER_BIN: the Chrome of the runner image, for tests/e2e (ADR-011).

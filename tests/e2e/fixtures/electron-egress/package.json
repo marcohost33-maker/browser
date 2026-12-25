@@ -1,0 +1,5 @@
+{
+  "name": "electron-egress-fixture",
+  "private": true,
+  "main": "main.cjs"
+}
