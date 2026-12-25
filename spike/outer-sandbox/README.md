@@ -117,9 +117,9 @@ supervisor. Each was reproduced first and has a test now:
 
 - **An open descriptor goes past every mount.** Node keeps the descriptors it was started
   with to itself, but stops looking at the first gap above 15. A lock file on 200, as in
-  `flock 200`, reached the program, and an open folder let it write to the host. The
-  supervisor now refuses to start a box while it holds one, and the gate looks for any
-  that come in later.
+  `flock 200`, reached the program, and an open folder let it write to the host. This is
+  no rare case: the runner of GitHub starts every step with two open pipes on 142 and 145.
+  They are now closed on the way to the box, and the gate looks for any that are left.
 - **Kill first, look later.** `stop()` read `/proc` before it killed. Without descriptors
   left it threw, the timer dropped the error, and the box outlived its time limit. A long
   chain of processes had the same effect through a recursion.

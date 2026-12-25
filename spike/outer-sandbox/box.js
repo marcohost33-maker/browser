@@ -39,6 +39,8 @@ const NOBODY = 65534;
 const MAX_ARGUMENTS = 9000;
 const SYSTEM_FILES = ['/etc/ld.so.cache', '/etc/fonts']; // shared if the host has them
 const SCRATCH = ['/dev/shm', '/tmp'];
+// Not sh: some take only one digit for a descriptor.
+const CLOSE = 'for number in $0; do exec {number}>&-; done; exec "$@"';
 
 const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const isCount = (value) => Number.isSafeInteger(value) && value > 0;
@@ -157,11 +159,9 @@ export async function openBox(options) {
   const { cgroup, seconds, setupSeconds = SETUP_SECONDS, openFiles } = options.limits;
   // Node keeps its own descriptors to itself, but not every one it was started with: a lock
   // file on 200, for example, would go to the program, and an open folder leads past every
-  // mount. Node cannot close them for the box, so whoever starts the supervisor has to.
-  const inherited = inheritedDescriptors('self');
-  if (inherited.length > 0) {
-    throw new Error(`no box: the supervisor was started with open descriptors: ${inherited.map(({ number, target }) => `${number} (${target})`).join(', ')}`);
-  }
+  // mount. They are closed on the way and not here, where somebody may need them.
+  const inherited = inheritedDescriptors('self').map(({ number }) => number);
+  const command = inherited.length > 0 ? ['bash', '-c', CLOSE, inherited.join(' '), ...argv] : argv;
   const expected = {
     hostNamespaces: namespacesOf('self'),
     identities: identitiesOf(same),
@@ -170,7 +170,7 @@ export async function openBox(options) {
     account: account ?? accountOf('self'),
     cgroup, openFiles, mounts,
   };
-  const child = spawn(argv[0], argv.slice(1), {
+  const child = spawn(command[0], command.slice(1), {
     stdio: ['ignore', 'pipe', 'pipe', ...Array(FIRST_RESOURCE - 3 + resources.length).fill('pipe')],
     // Nothing else of ours, no token for example: --clearenv only empties the environment
     // of the program, and the program can read that of bubblewrap in /proc/1/environ.

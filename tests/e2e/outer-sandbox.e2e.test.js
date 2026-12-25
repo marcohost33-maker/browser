@@ -13,7 +13,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { openBox, planBox } from '../../spike/outer-sandbox/box.js';
+import { openBox } from '../../spike/outer-sandbox/box.js';
 import { isRunning, processesBelow, runningBelow } from '../../spike/outer-sandbox/observe.js';
 import { BASIC, CGROUP, noBox, noLimits } from './runner/box-support.mjs';
 
@@ -145,16 +145,13 @@ test('what the supervisor was started with does not get into the box', { skip: n
   // Node keeps the first ones to itself, but stops looking at the first gap.
   const script = `
     import { openBox } from ${JSON.stringify(MODULE)};
-    const box = await openBox({ program: '/bin/echo', args: ['started'], limits: ${JSON.stringify(BASIC)} }).catch((error) => error);
-    console.log(box.message ?? (await box.ended).stdout.trim());`;
-  for (const [before, wanted] of [
-    ['', 'started\n'],
-    ['exec 9< /', 'started\n'],
-    ['exec 200< /', 'no box: the supervisor was started with open descriptors: 200 (/)\n'],
-  ]) {
+    import { existsSync } from 'node:fs';
+    const box = await openBox({ program: '/bin/sh', args: ['-c', 'ls /proc/$$/fd | sort -n'], limits: ${JSON.stringify(BASIC)} });
+    console.log((await box.ended).stdout.trim().split('\\n').join(' '), existsSync('/proc/self/fd/200'));`;
+  for (const [before, kept] of [['', false], ['exec 9< /', false], ['exec 20< / 200< /', true]]) {
     const { seen, drained } = supervisor(script, before);
     await drained;
-    assert.equal(seen.output, wanted, before);
+    assert.equal(seen.output, `0 1 2 3 4 ${kept}\n`, before);
   }
   // One that comes in on the way to the box is seen at the gate.
   await replaceInBwrap(t, 'nothing', '', 'exec 200< /');
@@ -179,7 +176,7 @@ test('a supervisor without descriptors left still ends a box in time, and surviv
     all.forEach((number) => closeSync(number));
     console.log(timedOut, signal, Date.now() - started < 5000);`, 'ulimit -n 200');
   await drained;
-  assert.deepEqual(seen.output.trim().split('\n'), [`no box: spawn ${planBox({ program: '/bin/true', limits: BASIC }).argv[0]} EMFILE`, 'EMFILE', 'true SIGKILL true']);
+  assert.match(seen.output, /^no box: spawn \w+ EMFILE\nEMFILE\ntrue SIGKILL true\n$/);
 });
 
 test('the time limit keeps trying until the supervisor can see that nothing is left', { skip: noBox }, async (t) => {

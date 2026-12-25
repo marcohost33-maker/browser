@@ -14,6 +14,11 @@ acht weitere Fehler. Keiner lag im Inneren der Box, alle im Supervisor davor:
 - Eine erlaubte Nachricht von 60 MiB hielt den Supervisor 22 s auf, seine Zeitgeber mit.
 - Gueltiges JSON mit `"toString": 0` beendete ihn.
 
+Die erste Reparatur lehnte den Start mit geerbten Descriptoren ab und war in der CI rot:
+Der Runner von GitHub startet jeden Schritt mit zwei offenen Pipes (142 und 145). Der Fall
+war also keine Theorie, und Ablehnen haette die Box dort unbrauchbar gemacht. Jetzt werden
+sie auf dem Weg in die Box geschlossen.
+
 ## Root-Cause
 
 Gefragt wurde immer "was kann das Programm in der Box?". Der Supervisor galt als
