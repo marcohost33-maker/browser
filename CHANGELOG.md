@@ -27,6 +27,13 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   Grenzen fuer Speicher, Prozesse, CPU, Dateien, Platz und Zeit; der Start erfolgt erst,
   wenn der Kernel die Box von aussen bestaetigt. Laeuft in `security-ci`. Keine
   T3-Aussage: gleicher Kernel, ohne Fenster, ohne unabhaengiges Review.
+  **Haertung nach Selbstpruefung:** exakter Vergleich aller Mounts, Groessen, Grenzen und
+  Paket-Bytes von aussen; der Filter kannte `SOCK_PACKET`, `socketpair`, Netlink-Protokolle,
+  Schluesselbunde und eigene Mounts nicht; begrenzter Leser ausserhalb der Box.
+- `runtime-eval-ci`: das Electron-Geruest aus ADR-006 (Electron 45.8.2, per SHA-256
+  gepinnt) laeuft auf Linux in der Box, ohne Bildschirm und mit allen Kontrollen
+  ausgefuehrt; 20 Kanaele unter eigenem Schema, je mit Kontrolle. Die beiden
+  Exfiltrations-Tests aus #11 laufen damit erstmals in der CI. Keine Runtime-Wahl.
 - Spike `spike/consent-surface/`: Vertrag fuer Namen, die ein Paket sich selbst gibt,
   und Entscheidungsautomat fuer "Erlauben". Keine Entscheidung ueber Capabilities.
 - CI fuehrt zwei bisher nie gelaufene Pruefungen aus: volle Crash-Matrix (Linux) und

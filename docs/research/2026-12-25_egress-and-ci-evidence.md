@@ -39,7 +39,13 @@
 |---|---|---|
 | Can an outer box keep the browser's own sandbox? | Yes, if user namespaces stay available inside. | `spike/outer-sandbox` |
 | Does a network namespace separate every address family? | No. AF_VSOCK is shared by default (kernel source, not measured). | system call filter |
-| Does a system call filter on `socket` suffice? | No, io_uring opens sockets without that call. | filter refuses io_uring |
+| Does a system call filter on `socket` suffice? | No, io_uring opens sockets without that call, and `socketpair` reaches other families. | filter covers all three |
+| Is a list of address families enough? | No, `AF_INET` with `SOCK_PACKET` is `AF_PACKET` (kernel source), and netlink leads to the packet filter. | filter lists type and protocol |
+| Are keyrings separate in the box? | No, the session keyring is inherited (measured). | filter refuses the calls |
+| Does the size of a tmpfs limit the program? | Only while it cannot mount another one (measured). | filter refuses mounts |
+| Is the bubblewrap of Ubuntu 24.04 affected by CVE-2026-87766? | Its version is; the flaw needs a mount point below foreign content, which the box never creates. | `planBox` refuses nested folders |
+| Does Electron need a display? | No, with `--ozone-platform=headless`. | `runtime-eval-ci` |
+| When does Chromium report a hung page? | Only after input, in Electron 45 after about 16 s. | ADR-006 harness |
 | Does bubblewrap's `--block-fd` hold when the supervisor dies? | No, the end of the file opens it. | the filter is the gate |
 | Can Ubuntu 24.04 build the box without the superuser? | Only with an AppArmor profile for `bwrap`. | CI step |
 

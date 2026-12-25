@@ -16,12 +16,15 @@ sandbox away, and whether somebody outside the box can tell that it holds.
 |---|---|
 | [`box.js`](box.js) | plans the command line, builds the box, starts and ends the program |
 | [`observe.js`](observe.js) | reads `/proc` and the control group from outside and lists every deviation |
-| [`syscall-filter.js`](syscall-filter.js) | seccomp filter: four address families, no io_uring |
+| [`syscall-filter.js`](syscall-filter.js) | seccomp filter: a list of allowed sockets; no keyrings, mounts or io_uring |
+| [`messages.js`](messages.js) | reads what the program sends, with a limit, outside the box |
+| [`bench.mjs`](bench.mjs) | measures what the box costs |
 
 1. `systemd-run --scope` sets the limits, `bwrap` makes namespaces and mounts.
 2. The package goes in as bytes that were checked against their digests, not as a path.
-3. bubblewrap reads the filter last. The supervisor holds it back, compares what the kernel
-   shows with what was asked for, and only then sends it. Without it nothing starts.
+3. bubblewrap reads the filter last. The supervisor holds it back and compares what the
+   kernel shows with the plan: exactly these mounts, sizes, limits and package bytes. Only
+   then it sends the filter. Without it nothing starts.
 4. The program gets its input and output on descriptors 3 and 4, for Chromium the DevTools
    pipe. Nothing listens anywhere.
 
@@ -40,12 +43,14 @@ const box = await openBox({
 
 ## What was measured
 
-In `security-ci` with Chrome 158 on Ubuntu 24.04 (kernel 7.0), and locally with Chromium
-159 on kernel 6.18, there without control groups.
+In `security-ci` with the Chrome of the runner image on Ubuntu 24.04, in `runtime-eval-ci`
+with Electron 45.8.2, and locally with Chromium 159 on kernel 6.18, there without control
+groups.
 
 | Demand of gate G5-T3 | Result |
 |---|---|
 | no external flow, no host loopback | A page **without any policy** tries 20 channels. In the same box with the network of the host all 20 reach their endpoint, without it none does. The kernel counted 30 connection attempts inside. |
+| the same for an application runtime | Electron with a scheme of its own: 19 of 20 without the box (preconnect is silent there anyway), none in it. The harness of [ADR-006](../runtime-eval/README.md) runs in the box with every control exercised and passed. |
 | no DNS lookup | The queries of the browser end at a closed port inside the box. |
 | no ungated child process | Detached processes end with the program, with `stop()` and with the supervisor. |
 | no persistence | Only `/tmp` and `/dev/shm` can be written, both in memory. |
@@ -54,6 +59,18 @@ In `security-ci` with Chrome 158 on Ubuntu 24.04 (kernel 7.0), and locally with 
 | independent review | **Open**, so the gate is open. |
 
 Each guard was taken out once, and a test failed each time.
+
+What it costs, on the local machine (p50 / p95 in ms; `bench.mjs`):
+
+| | without the box | in the box |
+|---|---|---|
+| browser until its first page | 195 / 209 | 316 / 339 |
+| two million system calls | 192 / 197 | 242 / 260 |
+| open and end an empty box | | 13 / 20 |
+| the same with 100 / 1000 package files | | 32 / 624 (p50) |
+
+The time grows with the square of the number of files, inside bubblewrap. It takes 9000
+arguments, which is about 2900 files; `planBox` refuses more with that reason.
 
 ## Findings
 
@@ -69,16 +86,36 @@ Each guard was taken out once, and a test failed each time.
 - **The AppArmor profile Ubuntu offers for bubblewrap does not fit a browser.** By its text
   it takes the capabilities from everything in the box, which the browser's sandbox needs.
   [`bwrap.apparmor`](bwrap.apparmor) says what CI loads instead, and why only there.
+- **A list of address families is not a list of sockets.** The kernel turns `AF_INET` with
+  the old type `SOCK_PACKET` into `AF_PACKET`, `socketpair()` reaches families such as TIPC,
+  and netlink leads to the packet filter and to IPsec. The first version of the filter
+  missed all three. It now lists family, type and protocol.
+- **Namespaces do not cover keyrings.** The program could read a key in the session keyring
+  of its supervisor (measured with a key made for the test).
+- **A size limit on `/tmp` is none while the program can mount.** In a user namespace of its
+  own it got a second tmpfs without a limit. The browser needs the namespace, not the mount.
+- **"Nothing is writable" is not "nothing else is there".** A read-only folder more, or
+  scratch space without its limit, went unnoticed until the check compared exact lists.
+- **The reader outside has no limits of the box.** A browser that never ends its message
+  filled the memory of the supervisor, and broken JSON ended it.
+- **CVE-2026-87766** (bubblewrap before 0.12.0; Ubuntu 24.04 lists its 0.9.0 as vulnerable)
+  needs a mount point below content that somebody else controls. The box creates none: its
+  root is empty and its own, and shared folders may not lie in each other.
 - **What happens out of memory depends on the machine** unless `OOMPolicy` is set.
 
 ## Limits
 
 - **Same kernel.** A flaw in Linux ends the boundary. The browser needs user namespaces, so
-  they stay available in the box, and with them more of the kernel. Whether T3 needs a
-  virtual machine is not decided here.
+  they stay available in the box, and with them more of the kernel: routing over netlink,
+  for example. Whether T3 needs a virtual machine is not decided here.
+- **The filter is a list of refusals** apart from sockets. A new system call is allowed until
+  somebody adds it.
 - **Not measured: what a program in the box reaches with sockets of its own.** The channels
   above start in a page. For a taken-over browser the argument is the structure: one
-  loopback interface, no route, no socket file, four address families.
+  loopback interface, no route, no socket file, few kinds of sockets. The filter is tested
+  as a program for every family, type and protocol, not by opening them.
+- **Limits nobody reads back.** `RuntimeMaxSec` belongs to systemd, not to the kernel; the
+  timer of the supervisor is the first line.
 - **Headless.** A window needs the socket of a display server, sound and GPU need devices.
   Each is a new hole and needs its own design.
 - `/usr` of the host is readable, so the program learns what is installed.
@@ -90,16 +127,24 @@ Each guard was taken out once, and a test failed each time.
 
 ```bash
 BROWSER_BIN=/usr/bin/google-chrome npm test -- tests/outer-sandbox tests/e2e
+ELECTRON_BIN=/opt/electron/electron node --test tests/e2e/outer-sandbox-electron.e2e.test.js
 ```
 
 It needs `bwrap`, and systemd with cgroup v2 for the limits. Tests that cannot run say what
-is missing; in CI that is a failure.
+is missing; in CI that is a failure. [`prepare-ubuntu.sh`](prepare-ubuntu.sh) sets up a CI
+machine and is not meant for a workstation.
 
 ## Sources
 
 - [bubblewrap 0.9.0, `bubblewrap.c`](https://github.com/containers/bubblewrap/blob/v0.9.0/bubblewrap.c)
   and [its limitations](https://github.com/containers/bubblewrap#limitations)
-- [Linux, `net/vmw_vsock/af_vsock.c`](https://github.com/torvalds/linux/blob/master/net/vmw_vsock/af_vsock.c)
+- [bubblewrap, GHSA-pxhw-h44j-8pfx](https://github.com/containers/bubblewrap/security/advisories/GHSA-pxhw-h44j-8pfx)
+  and [its state in Ubuntu](https://ubuntu.com/security/CVE-2026-87766)
+- [Linux, `net/vmw_vsock/af_vsock.c`](https://github.com/torvalds/linux/blob/master/net/vmw_vsock/af_vsock.c),
+  [`net/socket.c`](https://github.com/torvalds/linux/blob/v6.18/net/socket.c) (`SOCK_PACKET`) and
+  [`syscall_64.tbl`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/entry/syscalls/syscall_64.tbl)
+- [Flatpak, `flatpak-run.c`](https://github.com/flatpak/flatpak/blob/main/common/flatpak-run.c), the list of
+  refused calls that this one was compared with
 - [Docker's default seccomp profile](https://github.com/moby/profiles/blob/main/seccomp/default.json)
 - [systemd 255, `run.c`](https://github.com/systemd/systemd/blob/v255/src/run/run.c) and
   [`systemd.scope`](https://github.com/systemd/systemd/blob/main/man/systemd.scope.xml)

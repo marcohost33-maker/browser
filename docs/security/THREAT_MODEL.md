@@ -130,6 +130,7 @@ exists yet.
   every browser policy. `spike/outer-sandbox` measures an outer Linux box: no network,
   nothing of the host writable, limits, checked from outside before the start. It shares
   the kernel, runs headless only and has had no independent review, so T3 stays closed.
+  Whatever reads from the box is part of the boundary: it needs limits of its own.
 - **Engine security-patch SLA** — a T3 runtime carries the engine's full CVE
   surface; the ability to ship an upstream engine fix on the project's own cadence
   is a hard cut criterion (ADR-006), not a convenience.

@@ -76,6 +76,10 @@ capability escalation is accepted.
   ([`spike/outer-sandbox`](../spike/outer-sandbox/README.md), namespaces, headless). Gate
   M4-T3 stays open: no separate review, same kernel, no window.
 
+- [x] Run the Electron harness of ADR-006 inside that box, without a display and with every
+  control exercised (`runtime-eval-ci`, Linux). Windows has to be measured again; no
+  runtime is selected.
+
 **Gate M4-T2:** curated signed content runs with no native bridge and bounded
 persistence. **Gate M4-T3:** hostile content is contained by a separately reviewed
 outer boundary; an Electron/CEF window alone never satisfies T3.

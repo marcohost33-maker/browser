@@ -60,7 +60,10 @@ capability approval, secure updates, safe extraction or runtime isolation.
   has the network of the host, none without it;
 - memory, process, CPU, file, scratch and time limits; nothing outlives the box;
 - the supervisor reads the state from the kernel and starts the program only if it matches;
-- package bytes come from the activation store and cannot be changed in the box.
+- package bytes come from the activation store and cannot be changed in the box;
+- the check from outside compares exact lists: mounts, sizes, limits and package bytes;
+- Electron 45.8.2 runs in the box without a display and passes the ADR-006 harness with
+  every control exercised (`runtime-eval-ci`, first Linux result).
 
 ### Supply-chain and evidence foundation
 
@@ -239,8 +242,8 @@ The next implementation should be small and evidence-producing:
 3. extend the initial TUF harness with raw parsing, delegated publishers,
    differential evidence and atomic persistence/activation;
 4. implement the package verifier only after the exact container/signed-byte decision;
-5. run the Electron compatibility harness (no native bridge, version 44 or later) inside
-   the outer box of `spike/outer-sandbox`;
+5. measure the Electron harness on Windows again (its hang control could not observe
+   anything before 2026-12-25), and start the CEF exit criteria (#23);
 6. admit no third-party package and make no T3 claim before independent security evidence.
 
 ## Production-readiness statement

@@ -66,6 +66,7 @@ replacement for it, and the residual risk stays open in every other browser.
 under a custom scheme in Electron 43.8.7 (Chromium 150) and 45.0.0 (Chromium 156). In the
 first the header changes nothing and four channels stay open; in the second none does.
 (`preconnect` was silent there even without a policy, so it is not evidence either way.)
+`runtime-eval-ci` repeats the second result with Electron 45.8.2.
 Electron 44 is the first release on Chromium 152. A runtime that relies on this header
 needs that version as its floor. The navigation allowlist of the runtime (ADR-005) stays
 required: it also covers navigation the user or the shell starts, which this header does

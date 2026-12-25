@@ -154,6 +154,10 @@ Deliverables:
 - default-deny permission, navigation, popup, download and external protocol policy;
 - browser E2E compatibility and resource measurements.
 
+State 2026-12-25: the Electron harness passes on Linux with every control exercised, inside
+the box of WS-5 (`runtime-eval-ci`). Open: Windows again with the corrected hang control,
+patch policy, CEF criteria, persistence per package.
+
 Gate G4-T2: curated signed package runs with bounded persistence and no native bridge.
 
 ### WS-5 — T3 outer isolation
