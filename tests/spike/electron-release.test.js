@@ -11,15 +11,17 @@ import recorder from '../../spike/runtime-eval/harness/electron/launcher-recorde
 const read = (name) => readFileSync(new URL(`../../${name}`, import.meta.url), 'utf8');
 
 test('CI and a local run use the same Electron release', () => {
-  const { version, asset, sha256 } = JSON.parse(read('spike/runtime-eval/harness/electron/release.json'));
+  const { version, sha256 } = JSON.parse(read('spike/runtime-eval/harness/electron/release.json'));
   assert.equal(JSON.parse(read('spike/runtime-eval/harness/electron/package.json')).devDependencies.electron, version);
-  assert.equal(asset, `electron-v${version}-linux-x64.zip`);
-  assert.match(sha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(Object.keys(sha256), ['linux-x64', 'win32-x64']);
+  for (const digest of Object.values(sha256)) assert.match(digest, /^[0-9a-f]{64}$/);
   // Connection-Allowlist needs Chromium 152, which Electron 44 is the first to have (ADR-011).
   assert.ok(Number(version.split('.')[0]) >= 44, version);
   const workflow = read('.github/workflows/runtime-eval-ci.yml');
-  assert.match(workflow, /harness\/electron\/release\.json/);
-  assert.match(workflow, /sha256sum --check --strict/);
+  for (const platform of Object.keys(sha256)) assert.ok(workflow.includes(`download-electron.sh ${platform} `), platform);
+  const download = read('spike/runtime-eval/harness/electron/download-electron.sh');
+  assert.match(download, /release\.json/);
+  assert.match(download, /sha256sum --check --strict/);
 });
 
 test('every start of a launcher is counted, nothing else is changed', (t) => {

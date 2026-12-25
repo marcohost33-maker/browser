@@ -1,11 +1,12 @@
-# runtime-eval-ci — the Electron harness of ADR-006 inside the outer box (WS-5).
+# runtime-eval-ci — the Electron harness of ADR-006 on Linux, inside the outer box (WS-5),
+# and on Windows.
 #
 # Downloads the Electron release that spike/runtime-eval/harness/electron/release.json
-# pins by SHA-256 and runs, without a display and with the sandbox of Chromium on:
+# pins by SHA-256 and runs, with the sandbox of Chromium on:
 #   - the harness with its payload: every control has to be exercised and passed
-#   - twenty ways out of a page under an application scheme: in the box, and with the
-#     served headers alone (ADR-011), each against a control
-#   - the exfiltration probe of issue #11, outside the box
+#   - Linux only, without a display: the ways out of a page under an application scheme, in
+#     the box, and with the served headers alone (ADR-011), each against a control
+#   - Linux only: the exfiltration probe of issue #11, outside the box
 #
 # ADVISORY (not a required check): both triggers are path-filtered, so this posts no
 # status on unrelated pull requests and must NOT be added to branch protection as
@@ -53,11 +54,8 @@ jobs:
       - name: install the pinned Electron release
         run: |
           set -euo pipefail
-          read -r version asset sha256 < <(node -p "const { version, asset, sha256 } = require('./spike/runtime-eval/harness/electron/release.json'); [version, asset, sha256].join(' ')")
           archive="$RUNNER_TEMP/electron.zip"
-          curl --fail --silent --show-error --location --proto '=https' --retry 3 --output "$archive" \
-            "https://github.com/electron/electron/releases/download/v${version}/${asset}"
-          echo "${sha256}  ${archive}" | sha256sum --check --strict
+          spike/runtime-eval/harness/electron/download-electron.sh linux-x64 "$archive"
           sudo mkdir /opt/electron
           sudo unzip -q "$archive" -d /opt/electron
           # The box shares folders below /opt. Outside it Chromium needs its setuid helper,
@@ -73,3 +71,45 @@ jobs:
           node scripts/run-tests.js --no-skips
           tests/e2e/outer-sandbox-electron.e2e.test.js
           tests/e2e/exfil-connect-src.e2e.test.js
+
+  electron-windows:
+    name: Electron on Windows
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
+        with:
+          node-version: "22.23.1"
+      - name: install the pinned Electron release
+        run: |
+          set -euo pipefail
+          archive="$(cygpath --unix "$RUNNER_TEMP")/electron.zip"
+          spike/runtime-eval/harness/electron/download-electron.sh win32-x64 "$archive"
+          unzip -q "$archive" -d electron-release
+      - name: the harness of ADR-006
+        # A result document of the repository is one of these, unedited: the digest shows it.
+        run: |
+          set -euo pipefail
+          cd spike/runtime-eval/harness/electron
+          code=0
+          ../../../../electron-release/electron.exe . \
+            --run-environment="GitHub-hosted runner windows-2025, runtime-eval-ci" || code=$?
+          report=$(git ls-files --others -- 'RESULTS_WINDOWS_*.md')
+          sha256sum "$report"
+          cat "$report"
+          exit "$code"
+      - name: keep the result document
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+        with:
+          name: electron-windows
+          path: spike/runtime-eval/harness/electron/RESULTS_WINDOWS_*.md
+          retention-days: 30
