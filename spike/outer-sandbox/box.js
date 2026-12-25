@@ -21,8 +21,9 @@ const STATUS = 5;
 const FILTER = 6;
 const FIRST_RESOURCE = 7;
 
-const SETUP_MS = 10_000;
+const SETUP_SECONDS = 10;
 const SETTLE_MS = 500;
+const CLEANUP_MS = 10_000;
 const INNER_ID = '1000';
 // Used only when the supervisor itself is the superuser: the box never is.
 const NOBODY = 65534;
@@ -58,8 +59,8 @@ export function planBox({
 }) {
   check(path.isAbsolute(program ?? ''), 'program must be an absolute path');
   check(['none', 'host'].includes(network), `unknown network: ${network}`);
-  const { seconds, openFiles, scratchBytes, cgroup } = limits ?? {};
-  check([seconds, openFiles, scratchBytes].every(isCount), 'limits need seconds, openFiles and scratchBytes');
+  const { seconds, setupSeconds = SETUP_SECONDS, openFiles, scratchBytes, cgroup } = limits ?? {};
+  check([seconds, setupSeconds, openFiles, scratchBytes].every(isCount), 'limits need seconds, openFiles and scratchBytes');
   // `null` has to be said: a box without these limits is a choice, not an oversight.
   check(cgroup === null || [cgroup?.memoryBytes, cgroup?.tasks, cgroup?.cpuPercent].every(isCount),
     'limits.cgroup needs memoryBytes, tasks and cpuPercent, or null for none');
@@ -121,7 +122,7 @@ export function planBox({
  */
 export async function openBox(options) {
   const { argv, filter, resources, uid } = planBox(options);
-  const { cgroup, seconds } = options.limits;
+  const { cgroup, seconds, setupSeconds = SETUP_SECONDS } = options.limits;
   const expected = { hostNamespaces: namespacesOf('self'), uid, cgroup, network: options.network ?? 'none' };
   const child = spawn(argv[0], argv.slice(1), {
     stdio: ['ignore', 'pipe', 'pipe', ...Array(FIRST_RESOURCE - 3 + resources.length).fill('pipe')],
@@ -167,18 +168,18 @@ export async function openBox(options) {
     const known = init && !over ? processesBelow(init) : [];
     child.kill('SIGKILL');
     child.stdio[FILTER].destroy();
-    const how = await ended;
-    const deadline = Date.now() + SETUP_MS;
+    const deadline = Date.now() + CLEANUP_MS;
     for (let left = survivors(known); left.length > 0; left = survivors(left)) {
       if (Date.now() > deadline) throw new Error(`still running after the end of the box: ${left.map(({ pid }) => pid).join(', ')}`);
       await sleep(20);
       for (const { pid } of survivors(left)) process.kill(pid, 'SIGKILL');
     }
-    return how;
+    // Only now: whoever is left holds the output open.
+    return ended;
   }
 
   let problems = ['the box did not start'];
-  let deadline = Date.now() + SETUP_MS;
+  let deadline = Date.now() + setupSeconds * 1000;
   let complete = false;
   while (!over && problems.length > 0 && Date.now() < deadline) {
     await sleep(5);

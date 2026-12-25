@@ -136,27 +136,48 @@ test('the program never starts when the supervisor dies before it has confirmed 
   assert.equal(seen.output, 'waiting\n');
 });
 
-test('a box that is not what was asked for is refused before the program starts', { skip: noBox }, async (t) => {
-  // A bubblewrap that quietly leaves something out, as a wrapper or another version could.
+/** Put a bubblewrap first that replaces an option, as a wrapper or another version could. */
+async function replaceInBwrap(t, option, instead) {
   const folder = await mkdtemp(path.join(tmpdir(), 'other-bwrap-'));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  await chmod(folder, 0o755);
   const { PATH } = process.env;
-  t.after(() => { process.env.PATH = PATH; });
-  for (const [option, instead, wanted] of [
-    ['--unshare-net', '', /in the net namespace of the host/],
-    ['--unshare-pid', '', /in the pid namespace of the host/],
-    ['--ro-bind', '--bind', /\/usr \(\w+\) is writable/],
-  ]) {
-    await writeFile(path.join(folder, 'bwrap'), `#!/bin/bash
-      given=(); for word; do
-        if [ "$word" = ${option} ]; then given+=(${instead}); else given+=("$word"); fi
-      done
-      PATH=${JSON.stringify(PATH)}; exec bwrap "\${given[@]}"`, { mode: 0o755 });
-    process.env.PATH = `${folder}:${PATH}`;
-    await assert.rejects(shell('echo started'), wanted);
+  t.after(() => {
     process.env.PATH = PATH;
-  }
+    return rm(folder, { recursive: true, force: true });
+  });
+  await chmod(folder, 0o755);
+  await writeFile(path.join(folder, 'bwrap'), `#!/bin/bash
+    given=(); for word; do
+      if [ "$word" = ${option} ]; then given+=(${instead}); else given+=("$word"); fi
+    done
+    PATH=${JSON.stringify(PATH)}; exec bwrap "\${given[@]}"`, { mode: 0o755 });
+  process.env.PATH = `${folder}:${PATH}`;
+}
+
+for (const [option, instead, wanted] of [
+  ['--unshare-net', '', /in the net namespace of the host/],
+  ['--unshare-pid', '', /in the pid namespace of the host/],
+  ['--ro-bind', '--bind', /\/usr \(\w+\) is writable/],
+]) {
+  test(`a box without ${option} is refused before the program starts`, { skip: noBox }, async (t) => {
+    await replaceInBwrap(t, option, instead);
+    await assert.rejects(shell('echo started'), wanted);
+  });
+}
+
+test('a bubblewrap that reports nothing is given up, and does not start the program later', { skip: noBox }, async (t) => {
+  await replaceInBwrap(t, '--json-status-fd', '--sync-fd');
+  await assert.rejects(shell('echo started', { limits: { ...BASIC, setupSeconds: 1 } }), /no box: the box did not start/);
+});
+
+test('stop() ends everything even if the box does not hang on its parent', { skip: noBox }, async (t) => {
+  await replaceInBwrap(t, '--die-with-parent', '');
+  const box = await shell('sleep 60 & sleep 60');
+  const processes = await until(() => {
+    const seen = box.observe().processes;
+    return seen.filter(({ name }) => name === 'sleep').length === 2 && seen;
+  }, 'both programs');
+  await box.stop();
+  assert.deepEqual(processes.filter(({ pid, started }) => processesBelow(pid).some((entry) => entry.started === started)), []);
 });
 
 test('memory ends at its limit, and the whole box with it', { skip: noLimits }, async () => {

@@ -143,7 +143,35 @@
     },
     {
       "file": "tests/e2e/outer-sandbox.e2e.test.js",
-      "test": "a box that is not what was asked for is refused before the program starts",
+      "test": "a box without --unshare-net is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box without --unshare-pid is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box without --ro-bind is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a bubblewrap that reports nothing is given up, and does not start the program later",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "stop() ends everything even if the box does not hang on its parent",
       "runs_when": "Linux with bubblewrap and user namespaces",
       "ci": "runs",
       "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
