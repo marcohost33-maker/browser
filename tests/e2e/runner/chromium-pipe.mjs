@@ -9,6 +9,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { readMessages } from '../../../spike/outer-sandbox/messages.js';
+
 const CALL_TIMEOUT_MS = 20_000;
 
 export const chromiumSwitches = (profile) => [
@@ -68,30 +70,31 @@ export async function launchChromium(binary) {
  */
 export function connect({ toBrowser, fromBrowser, gone, log }) {
   const pending = new Map();
-  gone.then((why) => {
+  let broken;
+  function giveUp(why) {
+    broken ??= why;
     for (const { reject } of pending.values()) reject(new Error(why));
     pending.clear();
-  });
+  }
+  gone.then(giveUp);
   // Writing to a browser that has just gone must not crash the test process; the
   // pending call is rejected through `gone`.
   toBrowser.on('error', () => {});
 
-  let buffered = Buffer.alloc(0);
-  fromBrowser.on('data', (chunk) => {
-    buffered = Buffer.concat([buffered, chunk]);
-    for (let end = buffered.indexOf(0); end !== -1; end = buffered.indexOf(0)) {
-      const message = JSON.parse(buffered.subarray(0, end).toString('utf8'));
-      buffered = buffered.subarray(end + 1);
+  readMessages(fromBrowser, {
+    onViolation: ({ message }) => giveUp(message),
+    onMessage(message) {
       const call = pending.get(message.id);
-      if (!call) continue;
+      if (!call) return;
       pending.delete(message.id);
       if (message.error) call.reject(new Error(`${call.method}: ${message.error.message}`));
       else call.resolve(message.result);
-    }
+    },
   });
 
   let nextId = 0;
   function send(method, params = {}, sessionId = undefined) {
+    if (broken) return Promise.reject(new Error(broken));
     const id = nextId += 1;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

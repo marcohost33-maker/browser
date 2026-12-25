@@ -191,6 +191,41 @@
       "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
     },
     {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the keyring of the supervisor and mounts of its own stay out of reach",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box with one folder more is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box with more scratch space is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box with another limit for files is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box with other bytes in the package is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
       "file": "tests/e2e/prompt-injection-not-executed.e2e.test.js",
       "test": "ASI01 prompt-injection E2E: malicious MCP tool-result content must not execute as instruction",
       "runs_when": "never: placeholder until an MCP client and a result renderer exist (issue #11)",

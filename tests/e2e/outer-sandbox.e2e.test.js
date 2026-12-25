@@ -5,6 +5,7 @@
 // itself runs in outer-sandbox-browser.e2e.test.js.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -83,6 +84,20 @@ print(*(f'{name}:{outcome(lambda: socket.socket(family, socket.SOCK_RAW if name 
     + 'alg:EAFNOSUPPORT vsock:EAFNOSUPPORT io_uring:EPERM', stderr);
 });
 
+test('the keyring of the supervisor and mounts of its own stay out of reach', { skip: noBox }, async () => {
+  // 0 is KEYCTL_GET_KEYRING_ID, -3 the session keyring, which a box would inherit.
+  const { ended } = await python(`
+import ctypes, errno, os
+def outcome(result): return 'ok' if result >= 0 else errno.errorcode[ctypes.get_errno()]
+kernel = ctypes.CDLL(None, use_errno=True)
+print('keyring', outcome(kernel.syscall({'x86_64': 250, 'aarch64': 219}[os.uname().machine], 0, -3, 0)))
+print('namespace', outcome(kernel.unshare(0x10020000)))
+print('mount', outcome(kernel.mount(b'none', b'/tmp', b'tmpfs', 0, None)))`, BASIC);
+  const { stdout, stderr } = await ended;
+  // The browser's sandbox needs the namespace. A tmpfs in it would have no size limit.
+  assert.deepEqual(stdout.trim().split('\n'), ['keyring EPERM', 'namespace ok', 'mount EPERM'], stderr);
+});
+
 test('a detached process ends with the program, and everything with stop()', { skip: noBox }, async () => {
   const detach = 'setsid sh -c "trap \'\' HUP TERM; sleep 60" > /dev/null 2>&1 &';
   const names = (box) => box.observe().processes.map(({ name }) => name);
@@ -136,8 +151,8 @@ test('the program never starts when the supervisor dies before it has confirmed 
   assert.equal(seen.output, 'waiting\n');
 });
 
-/** Put a bubblewrap first that replaces an option, as a wrapper or another version could. */
-async function replaceInBwrap(t, option, instead) {
+/** Put a bubblewrap first that replaces a word, as a wrapper or another version could. */
+async function replaceInBwrap(t, option, instead, prelude = '') {
   const folder = await mkdtemp(path.join(tmpdir(), 'other-bwrap-'));
   const { PATH } = process.env;
   t.after(() => {
@@ -146,6 +161,7 @@ async function replaceInBwrap(t, option, instead) {
   });
   await chmod(folder, 0o755);
   await writeFile(path.join(folder, 'bwrap'), `#!/bin/bash
+    ${prelude}
     given=(); for word; do
       if [ "$word" = ${option} ]; then given+=(${instead}); else given+=("$word"); fi
     done
@@ -161,6 +177,21 @@ for (const [option, instead, wanted] of [
   test(`a box without ${option} is refused before the program starts`, { skip: noBox }, async (t) => {
     await replaceInBwrap(t, option, instead);
     await assert.rejects(shell('echo started'), wanted);
+  });
+}
+
+for (const [what, option, instead, prelude, wanted] of [
+  ['one folder more', '--proc', '--ro-bind /usr/share /srv --proc', '', /\/srv \(\w+\) was not asked for/],
+  ['more scratch space', BASIC.scratchBytes, 2 * BASIC.scratchBytes, '', /\/tmp holds 33554432 bytes instead of 16777216/],
+  ['another limit for files', 'nothing', '', 'ulimit -n 128', /the open files limit is 128\/128 instead of 4096/],
+  ['other bytes in the package', 'nothing', '', 'exec 7< <(printf other)', /no box: \/package\/index\.html has other bytes than were given/],
+]) {
+  test(`a box with ${what} is refused before the program starts`, { skip: noBox }, async (t) => {
+    const bytes = Buffer.from('given');
+    const resources = [{ path: 'index.html', bytes, sha256: createHash('sha256').update(bytes).digest('hex') }];
+    assert.equal((await run('cat /package/index.html', { resources })).stdout, 'given');
+    await replaceInBwrap(t, option, instead, prelude);
+    await assert.rejects(shell('echo started', { resources }), wanted);
   });
 }
 

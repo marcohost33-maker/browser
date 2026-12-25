@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import { planBox } from '../../spike/outer-sandbox/box.js';
 
-const LIMITS = { seconds: 10, openFiles: 64, scratchBytes: 4096, cgroup: null };
+const LIMITS = { seconds: 10, openFiles: 64, scratchBytes: 8192, cgroup: null };
 const plan = (options) => planBox({ program: '/usr/bin/true', limits: LIMITS, superuser: false, arch: 'x64', ...options });
 const resource = (path, text = path) => {
   const bytes = Buffer.from(text);
@@ -41,7 +41,7 @@ test('only bytes with the right digest get in, as a copy, and under a plain name
   const good = resource('assets/app.js', 'let a;');
   const { argv, resources } = plan({ resources: [resource('index.html'), good] });
   good.bytes.fill(0);
-  assert.equal(resources[1].toString(), 'let a;');
+  assert.equal(resources[1].bytes.toString(), 'let a;');
   assert.deepEqual(argv.slice(argv.indexOf('--ro-bind-data'), argv.indexOf('--ro-bind-data') + 6),
     ['--ro-bind-data', '7', '/package/index.html', '--ro-bind-data', '8', '/package/assets/app.js']);
   assert.throws(() => plan({ resources: [{ ...resource('a'), bytes: Buffer.from('b') }] }), /digest mismatch: a/);
@@ -57,7 +57,32 @@ test('only folders of installed programs are shared, by their full name', () => 
   for (const folder of ['/', '/opt', '/opt/', 'opt/a', '/opt/../etc', '/opt/a/', '/run', '/home/a/opt/b']) {
     assert.throws(() => plan({ readOnlyFolders: [folder] }), /not a folder below/, folder);
   }
+  // bubblewrap must not have to create anything inside a shared folder (CVE-2026-87766).
+  for (const folders of [['/opt/a', '/opt/a/b'], ['/opt/a/b/c', '/opt/a']]) {
+    assert.throws(() => plan({ readOnlyFolders: folders }), /lies in another shared folder/);
+  }
+  assert.ok(plan({ readOnlyFolders: ['/opt/a', '/opt/ab'] }));
   assert.throws(() => plan({ program: 'true' }), /absolute path/);
+});
+
+test('the plan names every mount, so that one more can be noticed', () => {
+  const { argv, mounts, shared } = plan({ readOnlyFolders: ['/opt/google'], resources: [resource('a/b.js')] });
+  assert.deepEqual(shared.filter((name) => !name.startsWith('/etc/')), ['/usr', '/opt/google']);
+  assert.deepEqual(mounts['/package/a/b.js'], { type: 'tmpfs' });
+  assert.deepEqual([mounts['/tmp'], mounts['/dev/shm']], Array(2).fill({ type: 'tmpfs', bytes: 8192 }));
+  const targets = argv.flatMap((word, index) => (
+    { '--ro-bind': [argv[index + 2]], '--ro-bind-data': [argv[index + 2]], '--tmpfs': [argv[index + 1]], '--proc': ['/proc'], '--dev': ['/dev'] }[word] ?? []
+  ));
+  assert.deepEqual(Object.keys(mounts).filter((name) => name !== '/' && !/^\/dev\/(?!shm)/.test(name)).sort(), targets.sort());
+});
+
+test('more than bubblewrap can take is refused with the reason', () => {
+  const many = (count) => Array.from({ length: count }, (_, index) => resource(`r/${index}`, 'x'));
+  assert.throws(() => plan({ resources: many(26) }), /openFiles is too low to hand in 26 resources: 64/);
+  assert.ok(plan({ resources: many(25) }));
+  const limits = { ...LIMITS, openFiles: 8192 };
+  assert.ok(plan({ limits, resources: many(2900) }));
+  assert.throws(() => plan({ limits, resources: many(3000) }), /too many resources or arguments: \d+ words for bubblewrap, which takes 9000/);
 });
 
 test('nothing in the command line hands the program an option of bubblewrap', () => {

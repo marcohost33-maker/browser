@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { filterBytes, filterInstructions } from '../../spike/outer-sandbox/syscall-filter.js';
+import { filterBytes, filterInstructions, REFUSED_CALLS } from '../../spike/outer-sandbox/syscall-filter.js';
 
 /** Classic BPF as in Documentation/networking/filter.rst, the subset seccomp allows. */
 function execute(bytes, { nr, arch, args = [] }) {
@@ -17,6 +17,7 @@ function execute(bytes, { nr, arch, args = [] }) {
     at += 1;
     if (code === 0x06) return k;
     if (code === 0x20) accumulator = data.readUInt32LE(k);
+    else if (code === 0x54) accumulator = (accumulator & k) >>> 0;
     else if (code === 0x15) at += accumulator === k ? jt : jf;
     else if (code === 0x25) at += accumulator > k ? jt : jf;
     else if (code === 0x35) at += accumulator >= k ? jt : jf;
@@ -27,30 +28,76 @@ function execute(bytes, { nr, arch, args = [] }) {
 const ALLOW = 0x7fff0000;
 const KILL = 0x80000000;
 const EPERM = 0x00050001;
+const EPROTONOSUPPORT = 0x0005005d;
 const EAFNOSUPPORT = 0x00050061;
-const MACHINES = { x64: { arch: 0xc000003e, socket: 41 }, arm64: { arch: 0xc00000b7, socket: 198 } };
+const MACHINES = {
+  x64: { arch: 0xc000003e, socket: 41, socketpair: 53 },
+  arm64: { arch: 0xc00000b7, socket: 198, socketpair: 199 },
+};
+// SOCK_STREAM to SOCK_PACKET, and what a program may add to the type.
+const TYPES = [1, 2, 3, 4, 5, 6, 10];
+const FLAGS = [0, 0o4000, 0o2000000, 0o2004000];
+const PROTOCOLS = [...Array(300).keys()];
+const UPPER_HALF = 7n << 32n;
 
-for (const [name, { arch, socket }] of Object.entries(MACHINES)) {
-  test(`${name}: of all address families only four can be opened`, () => {
+for (const [name, { arch, socket, socketpair }] of Object.entries(MACHINES)) {
+  test(`${name}: exactly these kinds of sockets can be opened`, () => {
     const bytes = filterBytes(name);
-    const opened = [];
+    const opened = new Set();
     for (let family = 0; family < 256; family += 1) {
-      const verdict = execute(bytes, { nr: socket, arch, args: [family, 1, 0] });
-      if (verdict === ALLOW) opened.push(family);
-      else assert.equal(verdict, EAFNOSUPPORT, `family ${family}`);
+      for (const type of TYPES) {
+        for (const protocol of PROTOCOLS) {
+          const verdicts = FLAGS.map((flags) => execute(bytes, { nr: socket, arch, args: [family, type | flags, protocol] }));
+          assert.equal(new Set(verdicts).size, 1, 'a flag changes the verdict');
+          if (verdicts[0] === ALLOW) opened.add(`${family}/${family === 1 ? '*' : type}/${family === 1 ? '*' : protocol}`);
+          else assert.equal(verdicts[0], [2, 10, 16].includes(family) ? EPROTONOSUPPORT : EAFNOSUPPORT);
+        }
+      }
     }
-    assert.deepEqual(opened, [1, 2, 10, 16]);
-    // The kernel reads the family as an int, so the upper half cannot smuggle anything in.
-    assert.equal(execute(bytes, { nr: socket, arch, args: [(1n << 32n) + 40n] }), EAFNOSUPPORT);
-    assert.equal(execute(bytes, { nr: socket, arch, args: [-1] }), EAFNOSUPPORT);
+    // Netlink answers the same for every type; the kernel accepts two of them.
+    const ip = [2, 10].flatMap((family) => [1, 2].flatMap((type) => [0, 6, 17].map((protocol) => `${family}/${type}/${protocol}`)));
+    assert.deepEqual([...opened].sort(), ['1/*/*', ...ip, ...TYPES.map((type) => `16/${type}/0`)].sort());
   });
 
-  test(`${name}: io_uring is refused, every other call of this machine is allowed`, () => {
-    const bytes = filterBytes(name);
-    for (let nr = 0; nr < 1024; nr += 1) {
-      const wanted = [425, 426, 427].includes(nr) ? EPERM : ALLOW;
-      assert.equal(execute(bytes, { nr, arch, args: [1] }), wanted, `call ${nr}`);
+  test(`${name}: the packet family cannot be reached by its old name`, () => {
+    // AF_INET with SOCK_PACKET becomes AF_PACKET in the kernel.
+    for (const protocol of [0, 3, 0x0300]) {
+      assert.equal(execute(filterBytes(name), { nr: socket, arch, args: [2, 10, protocol] }), EPROTONOSUPPORT);
     }
+  });
+
+  test(`${name}: the upper half of an argument changes nothing, as in the kernel`, () => {
+    const bytes = filterBytes(name);
+    const verdict = (...args) => execute(bytes, { nr: socket, arch, args });
+    assert.equal(verdict(UPPER_HALF + 40n, 1, 0), EAFNOSUPPORT);
+    assert.equal(verdict(-1, 1, 0), EAFNOSUPPORT);
+    assert.equal(verdict(2, UPPER_HALF + 3n, 6), EPROTONOSUPPORT);
+    assert.equal(verdict(2, UPPER_HALF + 1n, UPPER_HALF + 6n), ALLOW);
+    assert.equal(verdict(2, 1, -1), EPROTONOSUPPORT);
+  });
+
+  test(`${name}: a pair of sockets is one of Unix sockets`, () => {
+    for (let family = 0; family < 256; family += 1) {
+      assert.equal(execute(filterBytes(name), { nr: socketpair, arch, args: [family, 1, 0] }), family === 1 ? ALLOW : EAFNOSUPPORT);
+    }
+  });
+
+  test(`${name}: the listed calls are refused, every other one of this machine is allowed`, () => {
+    // Numbers written down a second time, from arch/x86/entry/syscalls/syscall_64.tbl and
+    // scripts/syscall.tbl, so that a slip in the list is one here as well.
+    const wanted = {
+      x64: [103, 155, 163, 165, 166, 179, 248, 249, 250, 298, 304, 308, 321, 323],
+      arm64: [39, 40, 41, 60, 89, 116, 217, 218, 219, 241, 265, 268, 280, 282],
+    }[name].concat([425, 426, 427, 428, 429, 430, 431, 432, 433, 442, 443, 467]);
+    const bytes = filterBytes(name);
+    const refused = [];
+    for (let nr = 0; nr < 1024; nr += 1) {
+      const verdict = execute(bytes, { nr, arch, args: [1] });
+      if (verdict === EPERM) refused.push(nr);
+      else assert.equal(verdict, ALLOW, `call ${nr}`);
+    }
+    assert.deepEqual(refused, wanted.sort((a, b) => a - b));
+    assert.equal(refused.length, Object.keys(REFUSED_CALLS).length);
   });
 
   test(`${name}: a program of another machine is ended`, () => {
