@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 import {
-  identitiesOf, isComplete, parseCounters, parseLimits, parseMounts, parseStatus, problemsOf,
+  familyOf, identitiesOf, isComplete, parseCounters, parseLimits, parseMounts, parseStatus, problemsOf,
 } from '../../spike/outer-sandbox/observe.js';
 
 const MOUNTS = `94 57 0:48 /newroot / ro,nosuid,nodev,relatime - tmpfs tmpfs rw,uid=1001,gid=1001
@@ -152,6 +152,14 @@ test('a device that stores something counts as writable', () => {
 
 test('the size of scratch space may be rounded up to a page', () => {
   assert.deepEqual(problemsOf(box(mount('/tmp', { bytes: (1 << 28) + 65_535 })), EXPECTED), []);
+});
+
+test('the first process comes first, even if a later one has a lower number', () => {
+  const processes = [[1, 0], [12, 900], [13, 12], [40, 1], [900, 40], [901, 40]].map(([pid, parent]) => ({ pid, parent }));
+  assert.deepEqual(familyOf(processes, 900).map(({ pid }) => pid), [900, 12, 13]);
+  assert.deepEqual(familyOf(processes, 7), []);
+  // The first process has gone: what it left behind is still found by its parent's number.
+  assert.deepEqual(familyOf(processes.slice(0, 4), 900).map(({ pid }) => pid), [12, 13]);
 });
 
 test('a file is recognised by what it is and not by its path', (t) => {

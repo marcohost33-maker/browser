@@ -57,21 +57,34 @@ export function namespacesOf(pid) {
   return Object.fromEntries(NAMESPACES.map((name) => [name, readlinkSync(`/proc/${pid}/ns/${name}`)]));
 }
 
-/** The process and everything below it. A process may end while it is being read. */
+/**
+ * Of all `processes` ({pid, parent}) the one with the number `root`, first, and everything
+ * below it. Not by number: when the kernel starts again at the low ones, a child has a
+ * lower number than its parent.
+ */
+export function familyOf(processes, root) {
+  const parents = new Map(processes.map(({ pid, parent }) => [pid, parent]));
+  const belongs = (pid) => pid === root || (parents.has(pid) && belongs(parents.get(pid)));
+  return [
+    ...processes.filter(({ pid }) => pid === root),
+    ...processes.filter(({ pid }) => pid !== root && belongs(pid)),
+  ];
+}
+
+/** The process and its family, read now. A process may end while it is being read. */
 export function processesBelow(root) {
-  const all = new Map();
+  const all = [];
   for (const entry of readdirSync('/proc')) {
     if (!/^\d+$/.test(entry)) continue;
     try {
       // The start time tells a process from a later one that got the same number.
       const started = read('/proc', entry, 'stat').replace(/^.*\) /s, '').split(' ')[19];
-      all.set(Number(entry), { pid: Number(entry), started, ...parseStatus(read('/proc', entry, 'status')) });
+      all.push({ pid: Number(entry), started, ...parseStatus(read('/proc', entry, 'status')) });
     } catch (error) {
       if (!['ENOENT', 'ESRCH'].includes(error.code)) throw error;
     }
   }
-  const belongs = (pid) => pid === root || (all.has(pid) && belongs(all.get(pid).parent));
-  return [...all.values()].filter(({ pid }) => belongs(pid)).flatMap((entry) => {
+  return familyOf(all, root).flatMap((entry) => {
     try {
       return [{ ...entry, namespaces: namespacesOf(entry.pid) }];
     } catch (error) {
@@ -167,7 +180,8 @@ export function problemsOf(observation, expected) {
     if (!noNewPrivileges) problems.push(`${about} can gain privileges`);
     if (expected.filtered && filters < 1) problems.push(`${about} has no system call filter`);
   }
-  // The browser's own sandbox gives processes capabilities in namespaces of their own.
+  // Only the first: the browser's own sandbox gives processes capabilities in namespaces
+  // of their own.
   if (processes[0]?.capabilities) problems.push('the first process of the box has capabilities');
 
   if (!shared) {
