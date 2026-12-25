@@ -16,7 +16,7 @@ sandbox away, and whether somebody outside the box can tell that it holds.
 |---|---|
 | [`box.js`](box.js) | plans the command line, builds the box, starts and ends the program |
 | [`observe.js`](observe.js) | reads `/proc` and the control group from outside and lists every deviation |
-| [`syscall-filter.js`](syscall-filter.js) | seccomp filter: a list of allowed sockets; no keyrings, mounts or io_uring |
+| [`syscall-filter.js`](syscall-filter.js) | seccomp filter: a list of allowed sockets; no keyrings, mounts, io_uring or core dumps |
 | [`messages.js`](messages.js) | reads what the program sends, with a limit, outside the box |
 | [`bench.mjs`](bench.mjs) | measures what the box costs |
 
@@ -98,6 +98,14 @@ arguments, which is about 2900 files; `planBox` refuses more with that reason.
   scratch space without its limit, went unnoticed until the check compared exact lists.
 - **The reader outside has no limits of the box.** A browser that never ends its message
   filled the memory of the supervisor, and broken JSON ended it.
+- **A core limit of 0 does not stop core dumps.** If the machine hands them to a program, the
+  kernel ignores every limit but 1. On the CI runner `systemd-coredump` took the memory of
+  a crashed renderer, outside the box, and Electron did not see the crash within 8 s. With
+  the limit 1 it took 4 ms. The filter refuses to lower it again. No limit applies when dumps
+  go to a socket (`@`, newer kernels): such a machine gets no box.
+- **EACCES can mean "has ended".** `/proc/<pid>/ns` gives this answer for a process that ends
+  while it is being read. The check looks again and stops only for one that still runs. The
+  cleanup no longer depends on such reads at all.
 - **CVE-2026-87766** (bubblewrap before 0.12.0; Ubuntu 24.04 lists its 0.9.0 as vulnerable)
   needs a mount point below content that somebody else controls. The box creates none: its
   root is empty and its own, and shared folders may not lie in each other.
@@ -138,10 +146,12 @@ machine and is not meant for a workstation.
 
 - [bubblewrap 0.9.0, `bubblewrap.c`](https://github.com/containers/bubblewrap/blob/v0.9.0/bubblewrap.c)
   and [its limitations](https://github.com/containers/bubblewrap#limitations)
+- [core(5)](https://man.archlinux.org/man/core.5.en): the limit does not hold for dumps to a program
 - [bubblewrap, GHSA-pxhw-h44j-8pfx](https://github.com/containers/bubblewrap/security/advisories/GHSA-pxhw-h44j-8pfx)
   and [its state in Ubuntu](https://ubuntu.com/security/CVE-2026-87766)
 - [Linux, `net/vmw_vsock/af_vsock.c`](https://github.com/torvalds/linux/blob/master/net/vmw_vsock/af_vsock.c),
   [`net/socket.c`](https://github.com/torvalds/linux/blob/v6.18/net/socket.c) (`SOCK_PACKET`) and
+  [`fs/coredump.c`](https://github.com/torvalds/linux/blob/v6.18/fs/coredump.c) (limit 1),
   [`syscall_64.tbl`](https://github.com/torvalds/linux/blob/v6.18/arch/x86/entry/syscalls/syscall_64.tbl)
 - [Flatpak, `flatpak-run.c`](https://github.com/flatpak/flatpak/blob/main/common/flatpak-run.c), the list of
   refused calls that this one was compared with

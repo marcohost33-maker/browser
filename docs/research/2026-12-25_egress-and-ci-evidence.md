@@ -43,6 +43,7 @@
 | Is a list of address families enough? | No, `AF_INET` with `SOCK_PACKET` is `AF_PACKET` (kernel source), and netlink leads to the packet filter. | filter lists type and protocol |
 | Are keyrings separate in the box? | No, the session keyring is inherited (measured). | filter refuses the calls |
 | Does the size of a tmpfs limit the program? | Only while it cannot mount another one (measured). | filter refuses mounts |
+| Does a core limit of 0 keep memory in the box? | No, not when the machine hands dumps to a program (kernel source; seen on the CI runner). Only 1 does. | limit 1, locked by the filter |
 | Is the bubblewrap of Ubuntu 24.04 affected by CVE-2026-87766? | Its version is; the flaw needs a mount point below foreign content, which the box never creates. | `planBox` refuses nested folders |
 | Does Electron need a display? | No, with `--ozone-platform=headless`. | `runtime-eval-ci` |
 | When does Chromium report a hung page? | Only after input, in Electron 45 after about 16 s. | ADR-006 harness |

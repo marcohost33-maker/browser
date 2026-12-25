@@ -30,6 +30,8 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   **Haertung nach Selbstpruefung:** exakter Vergleich aller Mounts, Groessen, Grenzen und
   Paket-Bytes von aussen; der Filter kannte `SOCK_PACKET`, `socketpair`, Netlink-Protokolle,
   Schluesselbunde und eigene Mounts nicht; begrenzter Leser ausserhalb der Box.
+  Speicherabbilder verliessen die Box auf Rechnern mit `systemd-coredump` oder Apport trotz
+  Grenze 0; jetzt gilt der Sonderwert 1, und der Filter haelt ihn fest.
 - `runtime-eval-ci`: das Electron-Geruest aus ADR-006 (Electron 45.8.2, per SHA-256
   gepinnt) laeuft auf Linux in der Box, ohne Bildschirm und mit allen Kontrollen
   ausgefuehrt; 20 Kanaele unter eigenem Schema, je mit Kontrolle. Die beiden
