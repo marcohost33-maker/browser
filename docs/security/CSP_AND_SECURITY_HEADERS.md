@@ -228,8 +228,8 @@ Rationale and rejected alternatives: ADR-010.
 ## Every other connection (Connection-Allowlist)
 
 CSP governs requests. A page in which an attacker runs script can also navigate, open
-a window, preconnect or start WebRTC, and the served CSP stops none of these
-(measured, see the threat model). `Connection-Allowlist` names the endpoints a
+a window, preconnect or start WebRTC, and the served CSP stops none of these. Even a frame
+or a form post that it refuses has its name looked up (measured, see the threat model). `Connection-Allowlist` names the endpoints a
 document may connect to, whatever causes the connection.
 
 The baseline value is `(response-origin)`. A deployment that approves an endpoint adds
@@ -240,6 +240,9 @@ it in both places, `connect-src` and here; the contract derives this header from
 connect-src 'self' https://mcp.example.com
 Connection-Allowlist: (response-origin "https://mcp.example.com")
 ```
+
+The page's workers, and frames and windows without a response of their own, inherit the
+restriction (measured: 44 channels, none leaves, no foreign name is asked for).
 
 The parameters `webrtc` and `redirects` are left out because they block by default.
 Same-origin redirects are therefore refused as well. An empty value enforces nothing

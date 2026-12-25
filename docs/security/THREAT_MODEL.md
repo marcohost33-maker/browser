@@ -54,14 +54,16 @@ by `tests/e2e/browser-egress.e2e.test.js`, one listener per channel):
 
 | Channel | What gets out |
 |---|---|
-| `location = …`, `window.open`, `<meta refresh>` | arbitrary data in the URL |
-| WebRTC (`RTCPeerConnection` with a STUN server) | UDP packets to any address |
+| `location = …`, `window.open`, `<meta refresh>`, `<a download>`, also from a blank frame or window | arbitrary data in the URL |
+| WebRTC (`RTCPeerConnection` with a STUN server), also from a blank or `blob:` document | UDP packets to any address |
 | `<link rel=preconnect>` | a connection, and with it the fact and the time |
+| `<link rel=dns-prefetch>`, and a frame or form post that CSP **refuses** | a name, and with it data for whoever runs its zone (`data.attacker.example`) |
 
 Refused by the served CSP, contrary to an earlier version of this section, are
 `<a ping>` (`connect-src`) and `<link rel=prefetch>` (`default-src`). A frame and a
-form post are refused too, but the browser may already have opened a connection
-without data. `prerender`, DNS prefetch and WebTransport are not measured.
+form post are refused too, but the browser has looked their name up and may have opened
+a connection without data. Speculation rules, workers and `embed` are refused by Trusted
+Types; media, WebTransport and `fetchLater()` by their directives.
 
 CSP has no working directive for the open channels: `navigate-to` was never shipped
 and was removed from the specification and from browser support data

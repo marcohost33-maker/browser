@@ -23,8 +23,9 @@ sandbox away, and whether somebody outside the box can tell that it holds.
 1. `systemd-run --scope` sets the limits, `bwrap` makes namespaces and mounts.
 2. The package goes in as bytes that were checked against their digests, not as a path.
 3. bubblewrap reads the filter last. The supervisor holds it back and compares what the
-   kernel shows with the plan: exactly these mounts, sizes, limits and package bytes. Only
-   then it sends the filter. Without it nothing starts.
+   kernel shows with the plan: exactly these mounts with their flags, sizes, limits,
+   accounts, devices, descriptors and package bytes. Only then it sends the filter. Without
+   it nothing starts. `openBox` returns when the filter is seen in place as well.
 4. The program gets its input and output on descriptors 3 and 4, for Chromium the DevTools
    pipe. Nothing listens anywhere.
 
@@ -49,14 +50,14 @@ groups.
 
 | Demand of gate G5-T3 | Result |
 |---|---|
-| no external flow, no host loopback | A page **without any policy** tries 20 channels. In the same box with the network of the host all 20 reach their endpoint, without it none does. The kernel counted 30 connection attempts inside. |
-| the same for an application runtime | Electron with a scheme of its own: 19 of 20 without the box (preconnect is silent there anyway), none in it. The harness of [ADR-006](../runtime-eval/README.md) runs in the box with every control exercised and passed. |
+| no external flow, no host loopback | A page **without any policy** tries 44 channels. In the same box with the network of the host 40 reach their endpoint, without it none does. The kernel counted more than 50 connection attempts inside. The other four (workers and a `blob:` window) need an origin, which a page from a file does not have. |
+| the same for an application runtime | Electron with a scheme of its own: 41 of 44 without the box, workers included (preconnect, icon and manifest are silent there anyway), none in it. The harness of [ADR-006](../runtime-eval/README.md) runs in the box with every control exercised and passed. |
 | no DNS lookup | The queries of the browser end at a closed port inside the box. |
 | no ungated child process | Detached processes end with the program, with `stop()` and with the supervisor. |
 | no persistence | Only `/tmp` and `/dev/shm` can be written, both in memory. |
 | limits | Memory, processes, scratch space, open files and time are exceeded on purpose. The CPU limit is only read back. |
 | the browser's own sandbox | Stays on: renderers have namespaces and a filter of their own on top. |
-| independent review | **Open**, so the gate is open. |
+| independent review | **Open**, so the gate is open. A cold review by a second model instance is no substitute (below). |
 
 Each guard was taken out once, and a test failed each time.
 
@@ -111,11 +112,34 @@ arguments, which is about 2900 files; `planBox` refuses more with that reason.
   root is empty and its own, and shared folders may not lie in each other.
 - **What happens out of memory depends on the machine** unless `OOMPolicy` is set.
 
+A review that knew only the code found eight more, all of them outside the box, in the
+supervisor. Each was reproduced first and has a test now:
+
+- **An open descriptor goes past every mount.** Node keeps the descriptors it was started
+  with to itself, but stops looking at the first gap above 15. A lock file on 200, as in
+  `flock 200`, reached the program, and an open folder let it write to the host. The
+  supervisor now refuses to start a box while it holds one, and the gate looks for any
+  that come in later.
+- **Kill first, look later.** `stop()` read `/proc` before it killed. Without descriptors
+  left it threw, the timer dropped the error, and the box outlived its time limit. A long
+  chain of processes had the same effect through a recursion.
+- **A limit in bytes is no limit in time.** 60 MiB of JSON held the supervisor up for 22 s,
+  its timers included. A message now ends at 1 MiB (0.05 s).
+- **Valid JSON is not harmless.** `{"message":{"toString":0}}` ended the supervisor when it
+  was put into a text. What the receiver stumbles over now ends the conversation only.
+- **A start without descriptors left crashed the supervisor** instead of failing.
+- **"Exactly the plan" left things out:** a writable `/dev`, groups, `nosuid`, `nodev`, and
+  which device is behind a name in `/dev`.
+- **The first check after the start came too early**, before the filter was in place.
+- **Time:** a limit above 24.8 days fired at once, and the clock of systemd did not count
+  the setup.
+
 ## Limits
 
 - **Same kernel.** A flaw in Linux ends the boundary. The browser needs user namespaces, so
   they stay available in the box, and with them more of the kernel: routing over netlink,
-  for example. Whether T3 needs a virtual machine is not decided here.
+  for example. Whether T3 needs a virtual machine is prepared, not decided, in
+  [the comparison of the options](../../docs/research/2026-12-25_t3-boundary-options.md).
 - **The filter is a list of refusals** apart from sockets. A new system call is allowed until
   somebody adds it.
 - **Not measured: what a program in the box reaches with sockets of its own.** The channels

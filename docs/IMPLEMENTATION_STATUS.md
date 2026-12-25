@@ -47,21 +47,23 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - strict HSTS, referrer, permissions, MIME, opener, embedder, resource and framing policies;
 - final-response protected-header readback;
 - negative regression tests for injection, casing, duplicates, downgrade and mutation;
-- egress measured in a real Chrome on every pull request: twenty channels, each with a
-  listener of its own; none leaves under the served headers (Chrome 152 or later,
-  ADR-011 proposed; other browsers ignore that header);
+- egress measured in a real Chrome on every pull request: 44 channels, each with a
+  listener of its own; none leaves under the served headers, and no foreign name is looked
+  up (Chrome 152 or later, ADR-011 accepted; other browsers ignore that header);
 - source-level prevention of application use of raw security primitives.
 
 ### Outer Linux box (spike, no T3 claim)
 
 - an unmodified Chrome runs headless in namespaces of its own, built by an ordinary
   account, with its own sandbox still on;
-- twenty channels of a page without any policy: all reach their endpoint when the same box
-  has the network of the host, none without it;
+- 40 channels of a page without any policy reach their endpoint when the same box has the
+  network of the host, none without it;
 - memory, process, CPU, file, scratch and time limits; nothing outlives the box;
 - the supervisor reads the state from the kernel and starts the program only if it matches;
 - package bytes come from the activation store and cannot be changed in the box;
-- the check from outside compares exact lists: mounts, sizes, limits and package bytes;
+- the check from outside compares exact lists: mounts and their flags, sizes, limits,
+  accounts, devices, descriptors and package bytes;
+- a cold review found eight defects, two of them serious; all are fixed, each with a test;
 - Electron 45.8.2 runs in the box without a display and passes the ADR-006 harness with
   every control exercised (`runtime-eval-ci`, first Linux result).
 
@@ -229,7 +231,8 @@ user has tried it. See `spike/consent-surface/README.md`.
    client persistence (#50) and the #55/#56/#57 recovery fixes are in place.
 5. **Runtime evidence (#23):** exact Electron/CEF versions, sandbox configuration, compatibility and patch-SLA measurements.
 6. **T3 isolation:** independent review of the namespace experiment, a virtual-machine
-   variant, a display path, and sockets opened by a taken-over browser.
+   variant, a display path, and sockets opened by a taken-over browser. Options, criteria
+   and the brief for the reviewer: `docs/research/2026-12-25_t3-boundary-options.md`.
 7. **T2 governance (#25):** publisher admission, capability approval, emergency removal and support lifecycle.
 8. **Release operations (#6):** incident, revocation, rollback, privacy and vulnerability handling.
 

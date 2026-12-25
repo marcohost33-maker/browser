@@ -1,7 +1,9 @@
 # ADR-011 — Close the Egress Channels CSP Cannot Reach
 
-- Status: PROPOSED
+- Status: ACCEPTED
 - Date: 2026-12-25
+- Accepted: 2026-12-25 by the decision owner, together with the measurement of the channels
+  that the proposal had listed as not measured
 - Decision owner: Marco
 - Decision: serve `Connection-Allowlist: (response-origin)` as part of the M1 response
   profile, and derive its required value from `connect-src`
@@ -16,23 +18,36 @@
 The threat model named one open residual under "script execution achieved": the page can
 still send data out by navigating, because CSP has no directive for it. That list came
 from reading specifications. It has now been measured in a real browser with
-`tests/e2e/browser-egress.e2e.test.js`: twenty channels, each with a listener of its own
-that counts connections on the socket.
+`tests/e2e/browser-egress.e2e.test.js`: 44 channels, each with a listener of its own that
+counts connections on the socket. They include media, downloads, speculation rules,
+WebTransport, `fetchLater()`, every kind of worker, and frames and windows without a
+response, and so without headers, of their own.
 
 | Headers served | Channels that reach a foreign endpoint |
 |---|---|
-| neither policy (control) | all 20 |
-| CSP of baseline 0.4.0 | `window.open`, `location`, `<meta refresh>`, `<link rel=preconnect>`, WebRTC (STUN) |
-| CSP and `Connection-Allowlist: (response-origin)` | none |
+| neither policy (control) | all 44 |
+| CSP of baseline 0.4.0 | 11: `window.open`, `location`, `<meta refresh>`, `<a download>`, `<link rel=preconnect>`, WebRTC (STUN); navigation and WebRTC also from a blank frame or window, WebRTC also from a `blob:` window |
+| `Connection-Allowlist: (response-origin)` alone | none |
+| both, as served | none |
 
-Measured with Chromium 159.0.8154.112. Three corrections to the previous text follow:
+**A name is enough.** `data.attacker.example` carries data to whoever runs that zone, and
+no connection has to follow. The network log of the browser shows which names it asks for:
+
+| Headers served | Foreign names that are looked up |
+|---|---|
+| CSP of baseline 0.4.0 | those of the 11 channels above, of `<link rel=dns-prefetch>`, and of a **refused** frame and form post |
+| both, as served | none |
+
+Measured with Chromium 159.0.8154.112. Four corrections to the previous text follow:
 
 - `<a ping>` and `<link rel=prefetch>` do **not** leave: `connect-src` and `default-src`
   refuse them.
 - WebRTC and `preconnect` **do** leave and were not mentioned. WebRTC is the serious one:
   it sends UDP packets to any address the script chooses.
 - For a frame and a form post CSP refuses the request, but the browser may already have
-  opened a TCP connection. No data is sent; the endpoint learns that and when.
+  opened a TCP connection and has looked the name up. The endpoint learns that and when,
+  and the name server what the script wrote into the name.
+- `<a download>` with a foreign address leaves, because a click on it is a navigation.
 
 CSP Level 3 describes `webrtc 'block'`. Chromium ignores it (measured with the same page:
 the packets still arrive), so it is not an option.
@@ -65,8 +80,9 @@ replacement for it, and the residual risk stays open in every other browser.
 **What it means for the engine choice (ADR-006).** The same twenty channels were measured
 under a custom scheme in Electron 43.8.7 (Chromium 150) and 45.0.0 (Chromium 156). In the
 first the header changes nothing and four channels stay open; in the second none does.
-(`preconnect` was silent there even without a policy, so it is not evidence either way.)
-`runtime-eval-ci` repeats the second result with Electron 45.8.2.
+`runtime-eval-ci` repeats the second result with Electron 45.8.2 and all 44 channels.
+(`preconnect`, icon and manifest are silent there even without a policy, so they are not
+evidence either way.)
 Electron 44 is the first release on Chromium 152. A runtime that relies on this header
 needs that version as its floor. The navigation allowlist of the runtime (ADR-005) stays
 required: it also covers navigation the user or the shell starts, which this header does
@@ -86,7 +102,8 @@ the header behaves as before.
 - `tests/e2e/browser-egress.e2e.test.js` runs in `security-ci` with the Chrome of the
   runner image. The control without policies has to reach every endpoint, so a channel
   that is silent for another reason fails the test.
-- If CSP or the browser one day closes one of the five channels, the test fails and names
+- The header is tested without CSP as well. Otherwise CSP would hide a gap in it.
+- If CSP or the browser one day closes one of the eleven channels, the test fails and names
   this ADR and the threat model as the places to update.
 - Unit tests cover the exact value, its derivation from `connect-src`, the required name
   and the forbidden twin.
@@ -94,9 +111,9 @@ the header behaves as before.
 ## Open
 
 - ADR-004 must record the browser-support matrix for this header.
-- Not measured: `prerender`, DNS prefetch (needs a name server of its own), WebTransport,
-  downloads, workers and service workers, and media elements. The header covers them according
-  to the draft; that is a claim of the draft, not evidence.
+- Not measured: whether prerendering names another site, because Chromium prerenders within
+  one site only; and platforms other than Linux. Channels that a later browser adds are not
+  in the list until somebody adds them.
 
 ## Sources
 

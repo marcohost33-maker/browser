@@ -1,7 +1,7 @@
 # OPEN DECISIONS — `browser`
 
 - Status: ACTIVE REGISTER
-- Updated: 2026-07-28
+- Updated: 2026-12-25
 - Source of execution truth: GitHub issues and accepted ADRs in `marcohost33-maker/browser`
 
 ## State vocabulary
@@ -85,7 +85,8 @@ Current hypothesis:
 - CEF requires a measured Electron exit criterion;
 - a project-owned Chromium fork is rejected under current staffing assumptions;
 - T3 requires an outer OS/container/VM boundary and independently observed
-  null-egress; Chromium sandboxing remains defense in depth.
+  null-egress; Chromium sandboxing remains defense in depth. Options and criteria:
+  [`2026-12-25_t3-boundary-options.md`](research/2026-12-25_t3-boundary-options.md).
 
 No runtime is accepted before measured spike evidence.
 

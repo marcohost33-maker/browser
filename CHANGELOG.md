@@ -10,10 +10,13 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 ### Added
 
 - Abfluss-Test im echten Browser (`tests/e2e/browser-egress.e2e.test.js`, laeuft in
-  `security-ci` mit dem Chrome des Runner-Images): 20 Kanaele, je ein eigener
-  Empfaenger, mit Positivkontrolle ohne Policy.
+  `security-ci` mit dem Chrome des Runner-Images): 44 Kanaele, je ein eigener
+  Empfaenger, mit Positivkontrolle ohne Policy, dazu Worker, Medien, Downloads,
+  Speculation Rules, WebTransport und Dokumente ohne eigene Kopfzeilen. Ein eigener Test
+  liest aus dem Netzprotokoll des Browsers, welche fremden Namen aufgeloest werden: unter
+  der CSP allein auch die von **abgelehnten** Rahmen und Formularen.
 - Header `Connection-Allowlist: (response-origin)` in der Baseline 0.5.0 (ADR-011,
-  vorgeschlagen). Schliesst Navigation, Pop-up, Preconnect und WebRTC, die CSP nicht
+  angenommen). Schliesst Navigation, Pop-up, Preconnect und WebRTC, die CSP nicht
   erfasst; wirksam in Chrome/Chromium ab Version 152. Der Pflichtwert wird aus
   `connect-src` abgeleitet.
 - Vollstaendigkeits-Gate: `npm test` vergleicht den Lauf mit den Testdateien laut git
@@ -22,8 +25,8 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   `npm run ci:required`): jeder von `main` verlangte Name kommt von genau einem Job,
   der immer laeuft und fehlschlagen kann.
 - Spike `spike/outer-sandbox/` (WS-5): aeussere Linux-Box um einen unveraenderten
-  Browser, gebaut von einem gewoehnlichen Konto mit bubblewrap und systemd. 20 Kanaele
-  einer Seite ohne jede Policy: mit Host-Netz erreichen alle ihr Ziel, ohne Netz keiner.
+  Browser, gebaut von einem gewoehnlichen Konto mit bubblewrap und systemd. Von 44
+  Kanaelen einer Seite ohne jede Policy erreichen mit Host-Netz 40 ihr Ziel, ohne Netz keiner.
   Grenzen fuer Speicher, Prozesse, CPU, Dateien, Platz und Zeit; der Start erfolgt erst,
   wenn der Kernel die Box von aussen bestaetigt. Laeuft in `security-ci`. Keine
   T3-Aussage: gleicher Kernel, ohne Fenster, ohne unabhaengiges Review.
@@ -32,9 +35,16 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   Schluesselbunde und eigene Mounts nicht; begrenzter Leser ausserhalb der Box.
   Speicherabbilder verliessen die Box auf Rechnern mit `systemd-coredump` oder Apport trotz
   Grenze 0; jetzt gilt der Sonderwert 1, und der Filter haelt ihn fest.
+  **Haertung nach einer Pruefung ohne Vorwissen:** geerbte Descriptoren des Supervisors
+  fuehrten an allen Mounts vorbei; die Zeitgrenze konnte still ausfallen; eine erlaubte
+  Nachricht hielt den Supervisor 22 s auf; gueltiges JSON konnte ihn beenden. Alle acht
+  Befunde sind behoben und je mit einem Test belegt.
+- Entscheidungsvorlage fuer die Grenze von T3 (`docs/research/2026-12-25_t3-boundary-options.md`):
+  Optionen, Ausschlusskriterien, Empfehlung und Auftrag fuer das unabhaengige Review. Keine
+  Entscheidung.
 - `runtime-eval-ci`: das Electron-Geruest aus ADR-006 (Electron 45.8.2, per SHA-256
   gepinnt) laeuft auf Linux in der Box, ohne Bildschirm und mit allen Kontrollen
-  ausgefuehrt; 20 Kanaele unter eigenem Schema, je mit Kontrolle. Die beiden
+  ausgefuehrt; 44 Kanaele unter eigenem Schema, 41 davon mit Kontrolle. Die beiden
   Exfiltrations-Tests aus #11 laufen damit erstmals in der CI. Keine Runtime-Wahl.
 - Spike `spike/consent-surface/`: Vertrag fuer Namen, die ein Paket sich selbst gibt,
   und Entscheidungsautomat fuer "Erlauben". Keine Entscheidung ueber Capabilities.

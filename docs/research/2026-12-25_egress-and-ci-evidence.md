@@ -13,6 +13,8 @@
 | Does it stop WebRTC and preconnect? | No, and the threat model did not mention them. | threat model, ADR-011 |
 | Does `webrtc 'block'` in CSP help? | No, Chromium 159 ignores it. | ADR-011 |
 | Is there one control for all of them? | `Connection-Allowlist`, on by default from Chromium 152. | baseline 0.5.0, ADR-011 |
+| Do workers and documents without headers of their own inherit it? | Yes (measured: blank, `srcdoc` and `blob:` documents, all kinds of workers). | ADR-011 |
+| Does a refused request stay unnoticed? | No. CSP refuses a frame and a form post, but Chromium looks the name up first. | threat model |
 | Is an empty or malformed value safe? | A value that is not a list blocks everything; an **empty** value blocks nothing. | validators |
 
 ## CI
@@ -63,7 +65,7 @@
 
 - Behaviour in Firefox and Safari: only the support data was read.
 - Whether 500 ms is enough for people, and whether they understand the request.
-- `prerender`, DNS prefetch, WebTransport, workers and media as egress channels.
+- Whether prerendering can name another site: Chromium prerenders within one site only.
 
 ## Sources
 
