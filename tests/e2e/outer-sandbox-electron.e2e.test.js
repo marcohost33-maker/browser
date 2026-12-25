@@ -145,8 +145,11 @@ test('the runtime harness of ADR-006 passes in the box, with every control exerc
   const { code, stdout, stderr } = await box.ended;
   assert.ok(text.endsWith('\n'), `no report: ${stdout}${stderr}`);
   const { summary, markdown } = JSON.parse(text);
+  // Where dumps go matters for the crash: the kernel reports it only after the dump.
+  t.diagnostic(`core dumps of this machine: ${readFileSync('/proc/sys/kernel/core_pattern', 'utf8').trim()}`);
   assert.deepEqual([summary.verdict.failed, summary.verdict.notMeasured, code], [[], [], 0], stdout);
   assert.equal(summary.asExpected, 12);
   assert.match(markdown, /^- Run environment: outer box/m);
+  t.diagnostic(`crash: ${summary.fixtures.crash.detail}`);
   t.diagnostic(`cold ${summary.coldStartMs} ms, warm ${summary.warmStartMs} ms, ${Math.round(summary.idleResidentKB / 1024)} MiB idle`);
 });

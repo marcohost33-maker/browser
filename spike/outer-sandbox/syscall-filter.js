@@ -8,6 +8,8 @@
 //   - what a program may do with capabilities in a user namespace of its own. The browser's
 //     sandbox needs such namespaces, but not a mount in them: each new tmpfs would be
 //     scratch space without the limit of the box.
+//   - the limit that stops core dumps. The program could lower it from 1 to 0, and 0 lets
+//     them out again (CORE_LIMIT in observe.js).
 //   - io_uring, which can open sockets without the system call that is filtered here.
 //
 // Everything else stays allowed. The browser installs stricter filters for its own
@@ -19,6 +21,7 @@ const AF_INET6 = 10;
 const AF_NETLINK = 16;
 const NETLINK_ROUTE = 0;
 const DATAGRAM = 2; // SOCK_STREAM is 1, and every other type is greater
+const RLIMIT_CORE = 4;
 const TYPE_MASK = 0xf; // above it are SOCK_CLOEXEC and SOCK_NONBLOCK
 const IP_PROTOCOLS = [0, 6, 17]; // the usual one of the type, TCP, UDP
 
@@ -57,8 +60,8 @@ export const REFUSED_CALLS = Object.freeze({
 });
 
 const ARCHITECTURES = Object.freeze({
-  x64: { column: 0, audit: 0xc000003e, socket: 41, socketpair: 53, x32: true },
-  arm64: { column: 1, audit: 0xc00000b7, socket: 198, socketpair: 199, x32: false },
+  x64: { column: 0, audit: 0xc000003e, socket: 41, socketpair: 53, setrlimit: 160, prlimit64: 302, x32: true },
+  arm64: { column: 1, audit: 0xc00000b7, socket: 198, socketpair: 199, setrlimit: 164, prlimit64: 261, x32: false },
 });
 const X32_BIT = 0x40000000;
 
@@ -105,6 +108,22 @@ const SOCKET = [
   result(refuse(EAFNOSUPPORT)),
 ];
 
+const SETRLIMIT = [
+  load(argument(0)),
+  ...ifEqual(RLIMIT_CORE, [result(refuse(EPERM))]),
+  result(ALLOW),
+];
+// Reading a limit is the same call without a new value. That one is a pointer: both halves.
+const PRLIMIT64 = [
+  load(argument(1)),
+  ...ifEqual(RLIMIT_CORE, [
+    load(argument(2)),
+    ...ifEqual(0, [load(argument(2) + 4), ...ifEqual(0, [result(ALLOW)])]),
+    result(refuse(EPERM)),
+  ]),
+  result(ALLOW),
+];
+
 export function filterInstructions(arch = process.arch) {
   if (!Object.hasOwn(ARCHITECTURES, arch)) throw new Error(`no system call filter for ${arch}`);
   const machine = ARCHITECTURES[arch];
@@ -118,6 +137,8 @@ export function filterInstructions(arch = process.arch) {
     ...ifEqual(machine.socket, SOCKET),
     // Some families, TIPC for example, can be reached by socketpair() as well.
     ...ifEqual(machine.socketpair, [load(argument(0)), ...allowOnly([AF_UNIX], EAFNOSUPPORT)]),
+    ...ifEqual(machine.setrlimit, SETRLIMIT),
+    ...ifEqual(machine.prlimit64, PRLIMIT64),
     ...Object.values(REFUSED_CALLS).flatMap((numbers) => ifEqual(numbers[machine.column], [result(refuse(EPERM))])),
     result(ALLOW),
   ];

@@ -98,6 +98,19 @@ print('mount', outcome(kernel.mount(b'none', b'/tmp', b'tmpfs', 0, None)))`, BAS
   assert.deepEqual(stdout.trim().split('\n'), ['keyring EPERM', 'namespace ok', 'mount EPERM'], stderr);
 });
 
+test('the program cannot bring core dumps back', { skip: noBox }, async () => {
+  const { stdout } = await run(`
+    core() { grep '^Max core' /proc/self/limits | tr -s ' '; }
+    core
+    ulimit -c 0 2>/dev/null && echo lowered
+    prlimit --core=0:0 --pid $$ 2>/dev/null && echo lowered
+    core
+    ulimit -n 50 && ulimit -n`);
+  assert.deepEqual(stdout.trim().split('\n').map((line) => line.trim()), [
+    'Max core file size 1 1 bytes', 'Max core file size 1 1 bytes', '50',
+  ]);
+});
+
 test('a detached process ends with the program, and everything with stop()', { skip: noBox }, async () => {
   const detach = 'setsid sh -c "trap \'\' HUP TERM; sleep 60" > /dev/null 2>&1 &';
   const names = (box) => box.observe().processes.map(({ name }) => name);

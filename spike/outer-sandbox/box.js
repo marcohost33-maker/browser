@@ -13,7 +13,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
-  DEVICE_NODES, identitiesOf, insideBox, isComplete, namespacesOf, observeBox, problemsOf,
+  CORE_LIMIT, DEVICE_NODES, identitiesOf, insideBox, isComplete, namespacesOf, observeBox, problemsOf,
   processesBelow,
 } from './observe.js';
 import { filterBytes } from './syscall-filter.js';
@@ -133,7 +133,7 @@ export function planBox({
     ...Object.fromEntries(SCRATCH.map((folder) => [folder, { type: 'tmpfs', bytes: scratchBytes }])),
   };
   return {
-    argv: [...scope, ...account, 'prlimit', `--nofile=${openFiles}:${openFiles}`, '--core=0:0', '--', ...bubblewrap],
+    argv: [...scope, ...account, 'prlimit', `--nofile=${openFiles}:${openFiles}`, `--core=${CORE_LIMIT}:${CORE_LIMIT}`, '--', ...bubblewrap],
     filter: filterBytes(arch),
     resources: files,
     shared,

@@ -4,6 +4,13 @@
 import { readFileSync, readdirSync, readlinkSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+/**
+ * The limit, in bytes, that means no core dump. Not 0: when the machine hands dumps to a
+ * program, as Ubuntu and Fedora do, the kernel ignores every limit but this one
+ * (fs/coredump.c). It is also too small for a file.
+ */
+export const CORE_LIMIT = 1;
+
 const NAMESPACES = ['user', 'mnt', 'pid', 'net', 'ipc', 'uts', 'cgroup'];
 // File systems that live in memory or show kernel objects; no byte written there
 // outlives the box.
@@ -151,6 +158,7 @@ export function observeBox(initPid, shared) {
     controlGroup: readControlGroup(initPid),
     limits: parseLimits(read('/proc', initPid, 'limits')),
     identities: identitiesOf(shared, (target) => insideBox(initPid, target)),
+    corePattern: read('/proc/sys/kernel/core_pattern'),
   };
 }
 
@@ -166,7 +174,7 @@ export const isComplete = ({ mounts }) => mounts
  */
 export function problemsOf(observation, expected) {
   const problems = [];
-  const { processes, mounts, interfaces, routes, controlGroup, limits, identities } = observation;
+  const { processes, mounts, interfaces, routes, controlGroup, limits, identities, corePattern } = observation;
   const shared = expected.network === 'host';
 
   if (processes.length === 0) problems.push('no process of the box was found');
@@ -213,8 +221,11 @@ export function problemsOf(observation, expected) {
   if (limits['Max open files']?.join() !== [files, files].join()) {
     problems.push(`the open files limit is ${limits['Max open files']?.join('/') ?? 'missing'} instead of ${files}`);
   }
-  // A core dump would leave the memory of the browser on the host.
-  if (limits['Max core file size']?.join() !== '0,0') problems.push('core dumps are possible');
+  // A core dump would hand the memory of the browser to the host. No limit stops one that
+  // the kernel sends to a socket.
+  if (limits['Max core file size']?.join() !== `${CORE_LIMIT},${CORE_LIMIT}` || corePattern.startsWith('@')) {
+    problems.push('core dumps are possible');
+  }
 
   if (expected.cgroup) {
     const { memoryBytes, tasks, cpuPercent } = expected.cgroup;

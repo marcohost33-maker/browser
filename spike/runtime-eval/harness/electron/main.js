@@ -723,8 +723,10 @@ async function realMain() {
     const gone = new Promise((resolve) => {
       crashWin.webContents.once('render-process-gone', (_e, d) => resolve(d && d.reason));
     });
+    const crashedAt = Date.now();
     crashWin.webContents.forcefullyCrashRenderer();
     const reason = await Promise.race([gone, sleep(8000).then(() => 'no-event-8s')]);
+    const crashMs = Date.now() - crashedAt;
     // Host survived if we are still executing here. Prove relaunch capability:
     const relaunch = makeWindow();
     await relaunch.loadURL('app://local/index.html');
@@ -738,7 +740,7 @@ async function realMain() {
     // #41 P1: containment is only a PASS when the crash was actually observed
     // AND the relaunch produced results. Prose alone no longer decides.
     const contained = reason !== 'no-event-8s' && relaunchRan === true;
-    const detail = `render-process-gone reason=${reason}; host alive; relaunch produced results=${relaunchRan}, done-state=${rl.state}`;
+    const detail = `render-process-gone reason=${reason} after ${crashMs}ms; host alive; relaunch produced results=${relaunchRan}, done-state=${rl.state}`;
     fixtures.crash = reason === 'no-event-8s'
       ? { verdict: 'INCONCLUSIVE', detail: `no render-process-gone event within 8s — ${detail}` }
       : { verdict: contained ? 'PASS' : 'FAIL', detail: `${contained ? 'CONTAINED' : 'NOT-CONTAINED'} (${detail})` };

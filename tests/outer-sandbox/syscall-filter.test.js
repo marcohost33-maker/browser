@@ -31,8 +31,8 @@ const EPERM = 0x00050001;
 const EPROTONOSUPPORT = 0x0005005d;
 const EAFNOSUPPORT = 0x00050061;
 const MACHINES = {
-  x64: { arch: 0xc000003e, socket: 41, socketpair: 53 },
-  arm64: { arch: 0xc00000b7, socket: 198, socketpair: 199 },
+  x64: { arch: 0xc000003e, socket: 41, socketpair: 53, setrlimit: 160, prlimit64: 302 },
+  arm64: { arch: 0xc00000b7, socket: 198, socketpair: 199, setrlimit: 164, prlimit64: 261 },
 };
 // SOCK_STREAM to SOCK_PACKET, and what a program may add to the type.
 const TYPES = [1, 2, 3, 4, 5, 6, 10];
@@ -40,7 +40,7 @@ const FLAGS = [0, 0o4000, 0o2000000, 0o2004000];
 const PROTOCOLS = [...Array(300).keys()];
 const UPPER_HALF = 7n << 32n;
 
-for (const [name, { arch, socket, socketpair }] of Object.entries(MACHINES)) {
+for (const [name, { arch, socket, socketpair, setrlimit, prlimit64 }] of Object.entries(MACHINES)) {
   test(`${name}: exactly these kinds of sockets can be opened`, () => {
     const bytes = filterBytes(name);
     const opened = new Set();
@@ -80,6 +80,23 @@ for (const [name, { arch, socket, socketpair }] of Object.entries(MACHINES)) {
     for (let family = 0; family < 256; family += 1) {
       assert.equal(execute(filterBytes(name), { nr: socketpair, arch, args: [family, 1, 0] }), family === 1 ? ALLOW : EAFNOSUPPORT);
     }
+  });
+
+  test(`${name}: the limit for core dumps can be read but not set, every other one can be set`, () => {
+    const verdict = (nr, ...args) => execute(filterBytes(name), { nr, arch, args });
+    const pointer = 0x7ffd00001000n;
+    for (let resource = 0; resource < 16; resource += 1) {
+      const wanted = resource === 4 ? EPERM : ALLOW;
+      assert.equal(verdict(setrlimit, resource, pointer), wanted);
+      // For any process, and wherever the new value lies.
+      for (const pid of [0, 7]) {
+        for (const value of [pointer, 0x1000n, 1n << 32n]) assert.equal(verdict(prlimit64, pid, resource, value, 0), wanted);
+        assert.equal(verdict(prlimit64, pid, resource, 0, pointer), ALLOW);
+      }
+    }
+    // The kernel reads the number of the limit as 32 bits.
+    assert.equal(verdict(setrlimit, UPPER_HALF + 4n, pointer), EPERM);
+    assert.equal(verdict(prlimit64, 0, UPPER_HALF + 4n, pointer, 0), EPERM);
   });
 
   test(`${name}: the listed calls are refused, every other one of this machine is allowed`, () => {
