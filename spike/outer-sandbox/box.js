@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 
 import {
   accountOf, CORE_LIMIT, DEVICE_NODES, identify, identitiesOf, inheritedDescriptors, insideBox, isComplete, isRunning,
@@ -39,8 +40,7 @@ const NOBODY = 65534;
 const MAX_ARGUMENTS = 9000;
 const SYSTEM_FILES = ['/etc/ld.so.cache', '/etc/fonts']; // shared if the host has them
 const SCRATCH = ['/dev/shm', '/tmp'];
-// Not sh: some take only one digit for a descriptor.
-const CLOSE = 'for number in $0; do exec {number}>&-; done; exec "$@"';
+const WITHOUT_DESCRIPTORS = fileURLToPath(new URL('./without-descriptors.sh', import.meta.url));
 
 const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const isCount = (value) => Number.isSafeInteger(value) && value > 0;
@@ -160,8 +160,8 @@ export async function openBox(options) {
   // Node keeps its own descriptors to itself, but not every one it was started with: a lock
   // file on 200, for example, would go to the program, and an open folder leads past every
   // mount. They are closed on the way and not here, where somebody may need them.
-  const inherited = inheritedDescriptors('self').map(({ number }) => number);
-  const command = inherited.length > 0 ? ['bash', '-c', CLOSE, inherited.join(' '), ...argv] : argv;
+  const inherited = inheritedDescriptors('self').map(({ number }) => String(number));
+  const command = inherited.length > 0 ? ['bash', WITHOUT_DESCRIPTORS, ...inherited, '--', ...argv] : argv;
   const expected = {
     hostNamespaces: namespacesOf('self'),
     identities: identitiesOf(same),

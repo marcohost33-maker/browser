@@ -17,6 +17,7 @@ sandbox away, and whether somebody outside the box can tell that it holds.
 | [`box.js`](box.js) | plans the command line, builds the box, starts and ends the program |
 | [`observe.js`](observe.js) | reads `/proc` and the control group from outside and lists every deviation |
 | [`syscall-filter.js`](syscall-filter.js) | seccomp filter: a list of allowed sockets; no keyrings, mounts, io_uring or core dumps |
+| [`without-descriptors.sh`](without-descriptors.sh) | closes what the supervisor inherited, on the way to the box |
 | [`messages.js`](messages.js) | reads what the program sends, with a limit, outside the box |
 | [`bench.mjs`](bench.mjs) | measures what the box costs |
 

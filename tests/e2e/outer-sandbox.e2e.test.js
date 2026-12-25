@@ -138,8 +138,10 @@ const MODULE = new URL('../../spike/outer-sandbox/box.js', import.meta.url);
 
 /** A supervisor of its own that can be killed; its box writes to our `output`. */
 function supervisor(script, before = '') {
-  const child = spawn('/bin/bash', ['-c', `${before}\nexec "$0" --input-type=module -e "$1"`, process.execPath, script],
-    { stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn('/bin/bash', ['-c', `${before}\nexec "$NODE" --input-type=module -e "$SCRIPT"`], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    env: { ...process.env, NODE: process.execPath, SCRIPT: script },
+  });
   const seen = { output: '' };
   child.stdout.on('data', (chunk) => { seen.output += chunk; });
   return { child, seen, drained: new Promise((resolve) => { child.stdout.once('close', resolve); }) };
@@ -152,7 +154,7 @@ test('what the supervisor was started with does not get into the box', { skip: n
     import { existsSync } from 'node:fs';
     const box = await openBox({ program: '/bin/sh', args: ['-c', ${JSON.stringify(DESCRIPTORS)}], limits: ${JSON.stringify(BASIC)} });
     console.log((await box.ended).stdout.trim().split('\\n').join(' '), existsSync('/proc/self/fd/200'));`;
-  for (const [before, kept] of [['', false], ['exec 9< /', false], ['exec 20< / 200< /', true]]) {
+  for (const [before, kept] of [['', false], ['exec 9< /', false], ['exec 20< / 200< / 255< /', true]]) {
     const { seen, drained } = supervisor(script, before);
     await drained;
     assert.equal(seen.output, `0 1 2 3 4 ${kept}\n`, before);
