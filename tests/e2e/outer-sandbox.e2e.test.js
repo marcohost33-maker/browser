@@ -13,7 +13,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { openBox } from '../../spike/outer-sandbox/box.js';
+import { openBox, planBox } from '../../spike/outer-sandbox/box.js';
 import { isRunning, processesBelow, runningBelow } from '../../spike/outer-sandbox/observe.js';
 import { BASIC, CGROUP, noBox, noLimits } from './runner/box-support.mjs';
 
@@ -37,7 +37,7 @@ test('nothing the program writes outlives the box, and it holds no descriptor of
     for folder in / /usr /usr/bin /etc /package /dev /proc /proc/sys/kernel /dev/shm /tmp; do
       ( : > "$folder/probe" ) 2>/dev/null && echo "$folder"
     done
-    for number in 0 1 2 3 4 5 6 7 8 9; do [ -e "/proc/$$/fd/$number" ] && printf '%s ' "$number"; done
+    ls -1 /proc/$$/fd | sort -n | tr '\n' ' '
     exit 0`);
   assert.equal(code, 0);
   assert.deepEqual(stdout.trim().split('\n'), ['/dev/shm', '/tmp', '0 1 2 3 4']);
@@ -133,12 +133,88 @@ test('a detached process ends with the program, and everything with stop()', { s
 const MODULE = new URL('../../spike/outer-sandbox/box.js', import.meta.url);
 
 /** A supervisor of its own that can be killed; its box writes to our `output`. */
-function supervisor(script) {
-  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+function supervisor(script, before = '') {
+  const child = spawn('/bin/bash', ['-c', `${before}\nexec "$0" --input-type=module -e "$1"`, process.execPath, script],
+    { stdio: ['ignore', 'pipe', 'inherit'] });
   const seen = { output: '' };
   child.stdout.on('data', (chunk) => { seen.output += chunk; });
   return { child, seen, drained: new Promise((resolve) => { child.stdout.once('close', resolve); }) };
 }
+
+test('what the supervisor was started with does not get into the box', { skip: noBox }, async (t) => {
+  // Node keeps the first ones to itself, but stops looking at the first gap.
+  const script = `
+    import { openBox } from ${JSON.stringify(MODULE)};
+    const box = await openBox({ program: '/bin/echo', args: ['started'], limits: ${JSON.stringify(BASIC)} }).catch((error) => error);
+    console.log(box.message ?? (await box.ended).stdout.trim());`;
+  for (const [before, wanted] of [
+    ['', 'started\n'],
+    ['exec 9< /', 'started\n'],
+    ['exec 200< /', 'no box: the supervisor was started with open descriptors: 200 (/)\n'],
+  ]) {
+    const { seen, drained } = supervisor(script, before);
+    await drained;
+    assert.equal(seen.output, wanted, before);
+  }
+  // One that comes in on the way to the box is seen at the gate.
+  await replaceInBwrap(t, 'nothing', '', 'exec 200< /');
+  await assert.rejects(shell('echo started'), /no box: the program would get descriptor 200 \(\/\)/);
+});
+
+test('a supervisor without descriptors left still ends a box in time, and survives a start that fails', { skip: noBox }, async () => {
+  const { seen, drained } = supervisor(`
+    import { openSync, closeSync } from 'node:fs';
+    import { openBox } from ${JSON.stringify(MODULE)};
+    const limits = { ...${JSON.stringify(BASIC)}, openFiles: 200 };
+    const bytes = Buffer.from('x');
+    const sha256 = '2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881';
+    const resources = Array.from({ length: 160 }, (_, index) => ({ path: String(index), bytes, sha256 }));
+    await openBox({ program: '/bin/true', resources, limits }).catch(({ message }) => console.log(message));
+
+    const box = await openBox({ program: '/bin/sleep', args: ['60'], limits: { ...limits, seconds: 1 } });
+    const all = [];
+    try { for (;;) all.push(openSync('/dev/null')); } catch ({ code }) { console.log(code); }
+    const started = Date.now();
+    const { timedOut, signal } = await box.ended;
+    all.forEach((number) => closeSync(number));
+    console.log(timedOut, signal, Date.now() - started < 5000);`, 'ulimit -n 200');
+  await drained;
+  assert.deepEqual(seen.output.trim().split('\n'), [`no box: spawn ${planBox({ program: '/bin/true', limits: BASIC }).argv[0]} EMFILE`, 'EMFILE', 'true SIGKILL true']);
+});
+
+test('the time limit keeps trying until the supervisor can see that nothing is left', { skip: noBox }, async (t) => {
+  await replaceInBwrap(t, '--die-with-parent', '');
+  const { seen, drained } = supervisor(`
+    import { openSync, closeSync } from 'node:fs';
+    import { openBox } from ${JSON.stringify(MODULE)};
+    const box = await openBox({ program: '/bin/sleep', args: ['60'], limits: { ...${JSON.stringify(BASIC)}, openFiles: 200, seconds: 1 } });
+    const all = [];
+    // Again and again, because the end of the box gives some back.
+    const refill = setInterval(() => { try { for (;;) all.push(openSync('/dev/null')); } catch { /* none left */ } }, 1);
+    setTimeout(() => {
+      clearInterval(refill);
+      Promise.race([box.ended, new Promise((resolve) => setTimeout(resolve, 0, 'still running'))]).then(console.log);
+      all.forEach((number) => closeSync(number));
+    }, 1500);
+    const { timedOut } = await box.ended;
+    console.log(timedOut);`, 'ulimit -n 200');
+  await drained;
+  assert.deepEqual(seen.output.trim().split('\n'), ['still running', 'true']);
+});
+
+test('a box without the filter ends as soon as this is seen', { skip: noBox }, async (t) => {
+  // This gate opens with the first byte of the filter, which then goes nowhere.
+  await replaceInBwrap(t, '--seccomp', '--block-fd');
+  await assert.rejects(shell('sleep 60'), /no box: \w+ \(\d+\) has no system call filter/);
+});
+
+test('the box is confirmed, filter included, as soon as it is open', { skip: noBox }, async () => {
+  for (let round = 0; round < 5; round += 1) {
+    const box = await shell('sleep 60');
+    assert.deepEqual(box.problems(), []);
+    await box.stop();
+  }
+});
 
 test('a process that ends while it is being read is left out, a running one that cannot be read is an error', { skip: noBox }, async (t) => {
   // The shell collects its child at once, as the first process of a box does.

@@ -28,10 +28,11 @@ export const chromiumSwitches = (profile) => [
   '--disable-gpu',
 ];
 
-export async function launchChromium(binary) {
+export async function launchChromium(binary, switches = []) {
   const profile = await mkdtemp(path.join(tmpdir(), 'browser-e2e-profile-'));
   const child = spawn(binary, [
     ...chromiumSwitches(profile),
+    ...switches,
     // The Chromium sandbox refuses to start for the superuser. CSP is enforced
     // independently of it; hosted CI runs unprivileged and keeps the sandbox.
     ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
@@ -86,8 +87,11 @@ export function connect({ toBrowser, fromBrowser, gone, log }) {
     onMessage(message) {
       const call = pending.get(message.id);
       if (!call) return;
+      // The text is the sender's and may be anything. If it cannot be shown, this call is
+      // still among those that giveUp() rejects.
+      const failure = message.error && new Error(`${call.method}: ${JSON.stringify(message.error.message)}`);
       pending.delete(message.id);
-      if (message.error) call.reject(new Error(`${call.method}: ${message.error.message}`));
+      if (failure) call.reject(failure);
       else call.resolve(message.result);
     },
   });
@@ -109,12 +113,19 @@ export function connect({ toBrowser, fromBrowser, gone, log }) {
 
   return {
     send,
-    /** Open `url` in a tab of its own and return an evaluator for it. */
+    /**
+     * Open `url` in a window of its own, because media wait in a tab that nobody sees.
+     * DevTools attach with the first evaluate(): Chromium does not prerender before that
+     * is over.
+     */
     async open(url) {
-      const { targetId } = await send('Target.createTarget', { url });
-      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+      const { targetId } = await send('Target.createTarget', { url, newWindow: true });
+      let attached;
       return {
+        close: () => send('Target.closeTarget', { targetId }),
         async evaluate(expression) {
+          attached ??= send('Target.attachToTarget', { targetId, flatten: true });
+          const { sessionId } = await attached;
           const { result, exceptionDetails } = await send('Runtime.evaluate', {
             expression, awaitPromise: true, returnByValue: true, userGesture: true,
           }, sessionId);

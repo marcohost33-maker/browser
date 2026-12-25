@@ -23,18 +23,23 @@ test('limits have to be given; leaving out the control group has to be said', ()
     { ...LIMITS, scratchBytes: '1' }, { ...LIMITS, cgroup: {} }, { ...LIMITS, cgroup: { memoryBytes: 1, tasks: 1 } }]) {
     assert.throws(() => plan({ limits }), /limits/);
   }
+  // Node's timers end at 2^31 ms, and fire at once beyond it.
+  assert.ok(plan({ limits: { ...LIMITS, seconds: 2_147_483 } }));
+  for (const name of ['seconds', 'setupSeconds']) {
+    assert.throws(() => plan({ limits: { ...LIMITS, [name]: 2_147_484 } }), /more than 2147483/);
+  }
   assert.equal(plan().argv[0], 'prlimit');
   const { argv } = plan({ limits: { ...LIMITS, cgroup: { memoryBytes: 4096, tasks: 5, cpuPercent: 50 } } });
   assert.deepEqual(argv.slice(0, argv.indexOf('--')), [
     'systemd-run', '--user', '--scope', '--quiet', '--collect', '--property=MemoryMax=4096', '--property=MemorySwapMax=0',
-    '--property=OOMPolicy=kill', '--property=TasksMax=5', '--property=CPUQuota=50%', '--property=RuntimeMaxSec=15',
+    '--property=OOMPolicy=kill', '--property=TasksMax=5', '--property=CPUQuota=50%', '--property=RuntimeMaxSec=25',
   ]);
 });
 
 test('the superuser never gets into the box', () => {
-  const { argv, uid } = plan({ superuser: true });
+  const { argv, account } = plan({ superuser: true });
   assert.deepEqual(argv.slice(0, 5), ['setpriv', '--reuid=65534', '--regid=65534', '--clear-groups', '--']);
-  assert.equal(uid, 65534);
+  assert.deepEqual(account, { uid: 65534, gid: 65534, groups: [] });
 });
 
 test('only bytes with the right digest get in, as a copy, and under a plain name', () => {
@@ -66,10 +71,14 @@ test('only folders of installed programs are shared, by their full name', () => 
 });
 
 test('the plan names every mount, so that one more can be noticed', () => {
-  const { argv, mounts, shared } = plan({ readOnlyFolders: ['/opt/google'], resources: [resource('a/b.js')] });
-  assert.deepEqual(shared.filter((name) => !name.startsWith('/etc/')), ['/usr', '/opt/google']);
+  const { argv, mounts, same } = plan({ readOnlyFolders: ['/opt/google'], resources: [resource('a/b.js')] });
+  assert.deepEqual(same.filter((name) => !name.startsWith('/etc/')), [
+    '/usr', '/opt/google', '/dev/null', '/dev/zero', '/dev/full', '/dev/random', '/dev/urandom', '/dev/tty',
+  ]);
+  assert.deepEqual(Object.keys(mounts).filter((name) => mounts[name].writable).sort(),
+    ['/dev/full', '/dev/null', '/dev/pts', '/dev/random', '/dev/shm', '/dev/tty', '/dev/urandom', '/dev/zero', '/proc', '/tmp']);
   assert.deepEqual(mounts['/package/a/b.js'], { type: 'tmpfs' });
-  assert.deepEqual([mounts['/tmp'], mounts['/dev/shm']], Array(2).fill({ type: 'tmpfs', bytes: 8192 }));
+  assert.deepEqual([mounts['/tmp'], mounts['/dev/shm']], Array(2).fill({ type: 'tmpfs', writable: true, bytes: 8192 }));
   const targets = argv.flatMap((word, index) => (
     { '--ro-bind': [argv[index + 2]], '--ro-bind-data': [argv[index + 2]], '--tmpfs': [argv[index + 1]], '--proc': ['/proc'], '--dev': ['/dev'] }[word] ?? []
   ));

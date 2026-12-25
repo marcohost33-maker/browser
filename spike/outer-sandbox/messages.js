@@ -5,7 +5,9 @@
 // box applies. So a message has a greatest length, and whatever is not a JSON object ends
 // the conversation instead of the supervisor.
 
-export const MAX_MESSAGE_BYTES = 64 << 20;
+// Reading one message holds up everything else in the supervisor, its timers included.
+// 1 MiB of the worst JSON found took about 0.05 s, 60 MiB took 22 s.
+export const MAX_MESSAGE_BYTES = 1 << 20;
 
 /**
  * Call `onMessage` for every message of `stream`. The first violation destroys the stream
@@ -44,7 +46,12 @@ export function readMessages(stream, { onMessage, onViolation, maxBytes = MAX_ME
     if (message === null || typeof message !== 'object' || Array.isArray(message)) {
       violation('a message from the box is not a JSON object');
     } else {
-      onMessage(message);
+      // Its fields can be anything. What the receiver stumbles over ends the conversation.
+      try {
+        onMessage(message);
+      } catch (error) {
+        violation(`a message from the box cannot be handled: ${error.message}`);
+      }
     }
   }
 

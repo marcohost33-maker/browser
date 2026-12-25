@@ -12,9 +12,6 @@ import path from 'node:path';
 export const CORE_LIMIT = 1;
 
 const NAMESPACES = ['user', 'mnt', 'pid', 'net', 'ipc', 'uts', 'cgroup'];
-// File systems that live in memory or show kernel objects; no byte written there
-// outlives the box.
-const VOLATILE = new Set(['tmpfs', 'proc', 'devpts']);
 export const DEVICE_NODES = Object.freeze(['null', 'zero', 'full', 'random', 'urandom', 'tty'].map((name) => `/dev/${name}`));
 // The kernel rounds the size of a tmpfs up to a page, which is at most this large.
 const LARGEST_PAGE = 65_536;
@@ -26,7 +23,11 @@ export function parseMounts(text) {
     // Spaces, tabs, newlines and backslashes are octal escapes.
     const target = fields[4].replace(/\\([0-7]{3})/g, (_, code) => String.fromCharCode(parseInt(code, 8)));
     const size = /(?:^|,)size=(\d+)k(?:,|$)/.exec(options)?.[1];
-    return { target, type, writable: !fields[5].split(',').includes('ro'), ...(size && { bytes: Number(size) * 1024 }) };
+    const flags = fields[5].split(',');
+    return {
+      target, type, writable: !flags.includes('ro'), nosuid: flags.includes('nosuid'), nodev: flags.includes('nodev'),
+      ...(size && { bytes: Number(size) * 1024 }),
+    };
   });
 }
 
@@ -47,11 +48,14 @@ export function parseCounters(text) {
 }
 
 export function parseStatus(text) {
-  const field = (name) => new RegExp(`^${name}:\\s*(.*)$`, 'm').exec(text)?.[1] ?? '';
+  const field = (name) => new RegExp(`^${name}:[ \\t]*(.*)$`, 'm').exec(text)?.[1] ?? '';
+  const numbers = (name) => (field(name).match(/\d+/g) ?? []).map(Number);
   return {
     name: field('Name'),
     parent: Number(field('PPid')),
-    uids: field('Uid').split(/\s+/).map(Number),
+    uids: numbers('Uid'),
+    gids: numbers('Gid'),
+    groups: numbers('Groups'),
     noNewPrivileges: field('NoNewPrivs') === '1',
     filters: Number(field('Seccomp_filters') || 0),
     capabilities: BigInt(`0x${field('CapEff') || '0'}`) | BigInt(`0x${field('CapBnd') || '0'}`),
@@ -70,12 +74,19 @@ export function namespacesOf(pid) {
  * lower number than its parent.
  */
 export function familyOf(processes, root) {
-  const parents = new Map(processes.map(({ pid, parent }) => [pid, parent]));
-  const belongs = (pid) => pid === root || (parents.has(pid) && belongs(parents.get(pid)));
-  return [
-    ...processes.filter(({ pid }) => pid === root),
-    ...processes.filter(({ pid }) => pid !== root && belongs(pid)),
-  ];
+  const children = Map.groupBy(processes, ({ parent }) => parent);
+  const family = processes.filter(({ pid }) => pid === root);
+  // The program decides how long a chain of processes is, so without recursion. The list
+  // is not of one moment, so a number may come up twice.
+  const seen = new Set([root]);
+  for (const pid of seen) {
+    for (const child of children.get(pid) ?? []) {
+      if (seen.has(child.pid)) continue;
+      seen.add(child.pid);
+      family.push(child);
+    }
+  }
+  return family;
 }
 
 // The start time tells a process from a later one that got the same number.
@@ -83,6 +94,15 @@ function lifeOf(pid) {
   const [state, ...fields] = read('/proc', pid, 'stat').replace(/^.*\) /s, '').split(' ');
   return { ended: state === 'Z' || state === 'X', started: fields[18] };
 }
+
+/** {uid, gid, groups} of a process, as the box shall have it too. */
+export function accountOf(pid) {
+  const { uids: [uid], gids: [gid], groups } = parseStatus(read('/proc', pid, 'status'));
+  return { uid, gid, groups };
+}
+
+/** What tells this process from every other one, before and after it. */
+export const identify = (pid) => ({ pid, started: lifeOf(pid).started });
 
 const isGone = (error) => ['ENOENT', 'ESRCH'].includes(error.code);
 
@@ -121,6 +141,22 @@ export function processesBelow(root, readNamespaces = namespacesOf) {
       // For a process that has just ended the kernel says EACCES as well (fs/proc/
       // namespaces.c). For a running one that is an answer nobody may overlook.
       if (!isGone(error) && !(error.code === 'EACCES' && !isRunning(entry))) throw error;
+      return [];
+    }
+  });
+}
+
+// Bits of `flags` in /proc/<pid>/fdinfo, the same on x64 and arm64.
+const O_CLOEXEC = 0o2000000;
+
+/** Which descriptors of a process a program it starts would get: [{number, target}]. */
+export function inheritedDescriptors(pid) {
+  return readdirSync(`/proc/${pid}/fd`).flatMap((number) => {
+    try {
+      const flags = parseInt(/^flags:\s*(\d+)$/m.exec(read('/proc', pid, 'fdinfo', number))[1], 8);
+      return flags & O_CLOEXEC ? [] : [{ number: Number(number), target: readlinkSync(`/proc/${pid}/fd/${number}`) }];
+    } catch (error) {
+      if (!isGone(error)) throw error;
       return [];
     }
   });
@@ -184,6 +220,7 @@ export function observeBox(initPid, shared) {
     limits: parseLimits(read('/proc', initPid, 'limits')),
     identities: identitiesOf(shared, (target) => insideBox(initPid, target)),
     corePattern: read('/proc/sys/kernel/core_pattern'),
+    descriptors: inheritedDescriptors(initPid),
   };
 }
 
@@ -193,23 +230,27 @@ export const isComplete = ({ mounts }) => mounts
 
 /**
  * Everything that keeps an observation from being the box that was asked for.
- * `expected`: {hostNamespaces, uid, cgroup, network, openFiles, mounts, identities,
- * filtered}, with `mounts` as planBox() returns them ({target: {type?, bytes?}}) and
- * `identities` taken from the host before the start: a file replaced later is no defect.
+ * `expected`: {hostNamespaces, account: {uid, gid, groups}, cgroup, network, openFiles,
+ * descriptors, mounts, identities, filtered}. `descriptors` is how many the box is given;
+ * `mounts` is as planBox() returns them ({target: {type?, writable?, bytes?}});
+ * `identities` are taken from the host before the start: a file replaced later is no defect.
  */
 export function problemsOf(observation, expected) {
   const problems = [];
-  const { processes, mounts, interfaces, routes, controlGroup, limits, identities, corePattern } = observation;
+  const { processes, mounts, interfaces, routes, controlGroup, limits, identities, corePattern, descriptors } = observation;
   const shared = expected.network === 'host';
 
   if (processes.length === 0) problems.push('no process of the box was found');
-  for (const { pid, name, uids, namespaces, noNewPrivileges, filters } of processes) {
+  const { uid, gid, groups } = expected.account;
+  for (const { pid, name, uids, gids, groups: others, namespaces, noNewPrivileges, filters } of processes) {
     const about = `${name} (${pid})`;
     for (const kind of NAMESPACES) {
       if (kind === 'net' && shared) continue;
       if (namespaces[kind] === expected.hostNamespaces[kind]) problems.push(`${about} is in the ${kind} namespace of the host`);
     }
-    if (uids.some((uid) => uid !== expected.uid)) problems.push(`${about} runs as ${uids.join('/')} instead of ${expected.uid}`);
+    if (uids.some((id) => id !== uid)) problems.push(`${about} runs as ${uids.join('/')} instead of ${uid}`);
+    if (gids.some((id) => id !== gid)) problems.push(`${about} runs in group ${gids.join('/')} instead of ${gid}`);
+    if (others.join() !== groups.join()) problems.push(`${about} has the further groups ${others.join('/') || 'none'} instead of ${groups.join('/') || 'none'}`);
     if (!noNewPrivileges) problems.push(`${about} can gain privileges`);
     if (expected.filtered && filters < 1) problems.push(`${about} has no system call filter`);
   }
@@ -222,16 +263,24 @@ export function problemsOf(observation, expected) {
     if (routes.length > 0) problems.push(`routes over ${routes.join(', ')}`);
   }
 
+  // What the supervisor itself was started with, a lock file for example, would go through
+  // every mount: an open folder leads to the host. bubblewrap holds its own /proc until
+  // just before the start.
+  for (const { number, target } of descriptors) {
+    if (number >= expected.descriptors && target !== '/proc') problems.push(`the program would get descriptor ${number} (${target})`);
+  }
+
   // Exactly the mounts that were asked for, each once: one more may show anything.
   const missing = new Set(Object.keys(expected.mounts));
-  for (const { target, type, writable, bytes } of mounts) {
+  for (const { target, type, writable, nosuid, nodev, bytes } of mounts) {
     const wanted = Object.hasOwn(expected.mounts, target) ? expected.mounts[target] : undefined;
     if (!wanted) problems.push(`${target} (${type}) was not asked for`);
     else if (!missing.delete(target)) problems.push(`${target} is mounted more than once`);
     else if (wanted.type && type !== wanted.type) problems.push(`${target} is ${type} instead of ${wanted.type}`);
-    if (writable && !VOLATILE.has(type) && !(type === 'devtmpfs' && DEVICE_NODES.includes(target))) {
-      problems.push(`${target} (${type}) is writable`);
-    }
+    if (writable && !wanted?.writable) problems.push(`${target} (${type}) is writable`);
+    if (!nosuid) problems.push(`${target} (${type}) honours setuid files`);
+    // Where the box has its few devices, this flag is missing.
+    if (!nodev && !['devtmpfs', 'devpts'].includes(type)) problems.push(`${target} (${type}) opens devices`);
     if (wanted?.bytes && !(bytes < wanted.bytes + LARGEST_PAGE)) {
       problems.push(`${target} holds ${bytes ?? 'any number of'} bytes instead of ${wanted.bytes}`);
     }

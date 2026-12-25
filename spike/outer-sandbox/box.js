@@ -13,8 +13,8 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
-  CORE_LIMIT, DEVICE_NODES, identitiesOf, insideBox, isComplete, isRunning, namespacesOf, observeBox, problemsOf,
-  runningBelow,
+  accountOf, CORE_LIMIT, DEVICE_NODES, identify, identitiesOf, inheritedDescriptors, insideBox, isComplete, isRunning,
+  namespacesOf, observeBox, problemsOf,
 } from './observe.js';
 import { filterBytes } from './syscall-filter.js';
 
@@ -30,6 +30,8 @@ const SETUP_FILES = 32;
 const SETUP_SECONDS = 10;
 const SETTLE_MS = 500;
 const CLEANUP_MS = 10_000;
+// A timer of Node takes no more: beyond it, it fires at once.
+const MAX_SECONDS = Math.floor((2 ** 31 - 1) / 1000);
 const INNER_ID = '1000';
 // Used only when the supervisor itself is the superuser: the box never is.
 const NOBODY = 65534;
@@ -72,6 +74,7 @@ export function planBox({
   check(['none', 'host'].includes(network), `unknown network: ${network}`);
   const { seconds, setupSeconds = SETUP_SECONDS, openFiles, scratchBytes, cgroup } = limits ?? {};
   check([seconds, setupSeconds, openFiles, scratchBytes].every(isCount), 'limits need seconds, openFiles and scratchBytes');
+  check(Math.max(seconds, setupSeconds) <= MAX_SECONDS, `limits.seconds is more than ${MAX_SECONDS}`);
   // `null` has to be said: a box without these limits is a choice, not an oversight.
   check(cgroup === null || [cgroup?.memoryBytes, cgroup?.tasks, cgroup?.cpuPercent].every(isCount),
     'limits.cgroup needs memoryBytes, tasks and cpuPercent, or null for none');
@@ -96,8 +99,9 @@ export function planBox({
     '--property=OOMPolicy=kill',
     `--property=TasksMax=${cgroup.tasks}`,
     `--property=CPUQuota=${cgroup.cpuPercent}%`,
-    // Still ends the box when the supervisor is stuck.
-    `--property=RuntimeMaxSec=${seconds + 5}`,
+    // Still ends the box when the supervisor is stuck. This clock starts before the setup
+    // and the one of the supervisor after it.
+    `--property=RuntimeMaxSec=${setupSeconds + seconds + 5}`,
     '--',
   ];
   const account = superuser ? ['setpriv', `--reuid=${NOBODY}`, `--regid=${NOBODY}`, '--clear-groups', '--'] : [];
@@ -126,19 +130,21 @@ export function planBox({
     '/': { type: 'tmpfs' },
     ...Object.fromEntries(shared.map((name) => [name, {}])),
     ...Object.fromEntries(files.map(({ target }) => [target, { type: 'tmpfs' }])),
-    '/proc': { type: 'proc' },
+    // Written to, these show or change what belongs to the kernel, or keep nothing.
+    '/proc': { type: 'proc', writable: true },
     '/dev': { type: 'tmpfs' },
-    ...Object.fromEntries(DEVICE_NODES.map((name) => [name, { type: 'devtmpfs' }])),
-    '/dev/pts': { type: 'devpts' },
-    ...Object.fromEntries(SCRATCH.map((folder) => [folder, { type: 'tmpfs', bytes: scratchBytes }])),
+    ...Object.fromEntries(DEVICE_NODES.map((name) => [name, { type: 'devtmpfs', writable: true }])),
+    '/dev/pts': { type: 'devpts', writable: true },
+    ...Object.fromEntries(SCRATCH.map((folder) => [folder, { type: 'tmpfs', writable: true, bytes: scratchBytes }])),
   };
   return {
     argv: [...scope, ...account, 'prlimit', `--nofile=${openFiles}:${openFiles}`, `--core=${CORE_LIMIT}:${CORE_LIMIT}`, '--', ...bubblewrap],
     filter: filterBytes(arch),
     resources: files,
-    shared,
+    // What has to be the very same in the box as on the host.
+    same: [...shared, ...DEVICE_NODES],
     mounts,
-    uid: superuser ? NOBODY : process.getuid(),
+    account: superuser ? { uid: NOBODY, gid: NOBODY, groups: [] } : null, // null: the one of the supervisor
   };
 }
 
@@ -147,13 +153,22 @@ export function planBox({
  * running, if the kernel does not confirm the box within the setup time.
  */
 export async function openBox(options) {
-  const { argv, filter, resources, shared, mounts, uid } = planBox(options);
+  const { argv, filter, resources, same, mounts, account } = planBox(options);
   const { cgroup, seconds, setupSeconds = SETUP_SECONDS, openFiles } = options.limits;
+  // Node keeps its own descriptors to itself, but not every one it was started with: a lock
+  // file on 200, for example, would go to the program, and an open folder leads past every
+  // mount. Node cannot close them for the box, so whoever starts the supervisor has to.
+  const inherited = inheritedDescriptors('self');
+  if (inherited.length > 0) {
+    throw new Error(`no box: the supervisor was started with open descriptors: ${inherited.map(({ number, target }) => `${number} (${target})`).join(', ')}`);
+  }
   const expected = {
     hostNamespaces: namespacesOf('self'),
-    identities: identitiesOf(shared),
+    identities: identitiesOf(same),
     network: options.network ?? 'none',
-    uid, cgroup, openFiles, mounts,
+    descriptors: FIRST_RESOURCE,
+    account: account ?? accountOf('self'),
+    cgroup, openFiles, mounts,
   };
   const child = spawn(argv[0], argv.slice(1), {
     stdio: ['ignore', 'pipe', 'pipe', ...Array(FIRST_RESOURCE - 3 + resources.length).fill('pipe')],
@@ -166,6 +181,9 @@ export async function openBox(options) {
       XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid()}`,
     },
   });
+  // Without descriptors left, Node returns a child that has no streams.
+  const failed = new Promise((resolve) => { child.once('error', resolve); });
+  if (!child.stdio) throw new Error(`no box: ${(await failed).message}`);
   const output = { stdout: '', stderr: '' };
   for (const name of ['stdout', 'stderr']) {
     child[name].on('data', (chunk) => { output[name] = (output[name] + chunk).slice(-16_384); });
@@ -182,45 +200,49 @@ export async function openBox(options) {
   })));
   // Not `close`: that also waits until somebody has read the program's own channels.
   const ended = new Promise((resolve) => {
-    child.once('error', (error) => resolve({ code: null, signal: null, failure: error.message }));
+    failed.then((error) => resolve({ code: null, signal: null, failure: error.message }));
     child.once('exit', (code, signal) => drained.then(() => resolve({ code, signal })));
   }).then((how) => ({ ...how, timedOut, ...output }));
   let over = false;
   ended.then(() => { over = true; });
 
   let init;
-  // bubblewrap dies with its parent and takes the first process of the box along, and that
-  // one everything else, whatever detached itself. Only in the moment between the gate and
-  // its first instruction does the first process not yet hang on its parent.
-  async function stop() {
-    const known = init && !over ? runningBelow(init) : [];
+  // bubblewrap dies with its parent and takes the first process of the box along, and the
+  // kernel lets that one go only after everything else in the box, whatever detached
+  // itself. Only in the moment between the gate and its first instruction does the first
+  // process not yet hang on its parent.
+  async function end(deadline) {
+    // Before anything that can fail, such as a look at /proc without descriptors left.
     child.kill('SIGKILL');
     child.stdio[FILTER].destroy();
-    const deadline = Date.now() + CLEANUP_MS;
-    for (let left = known.filter(isRunning); left.length > 0; left = left.filter(isRunning)) {
-      if (Date.now() > deadline) throw new Error(`still running after the end of the box: ${left.map(({ pid }) => pid).join(', ')}`);
-      await sleep(20);
-      for (const { pid } of left.filter(isRunning)) {
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch (error) {
-          if (error.code !== 'ESRCH') throw error; // ended in between
-        }
+    for (;;) {
+      let doubt = 'it is still running';
+      try {
+        if (!init) break;
+        process.kill(init.pid, 0); // does it exist? This takes no descriptor
+        if (!isRunning(init)) break;
+        process.kill(init.pid, 'SIGKILL');
+      } catch (error) {
+        if (error.code === 'ESRCH') break; // ended in between
+        doubt = error.message;
       }
+      if (Date.now() > deadline) throw new Error(`the end of the box is not certain: ${doubt}`);
+      await sleep(20);
     }
     // Only now: whoever is left holds the output open.
     return ended;
   }
+  const stop = () => end(Date.now() + CLEANUP_MS);
 
   let problems = ['the box did not start'];
   let deadline = Date.now() + setupSeconds * 1000;
   let complete = false;
   while (!over && problems.length > 0 && Date.now() < deadline) {
     await sleep(5);
-    init ??= status.includes('\n') ? JSON.parse(status.split('\n')[0])['child-pid'] : undefined;
-    if (!init) continue;
+    if (!status.includes('\n')) continue;
     try {
-      const observation = observeBox(init, shared);
+      init ??= identify(JSON.parse(status.split('\n')[0])['child-pid']);
+      const observation = observeBox(init.pid, same);
       problems = problemsOf(observation, expected);
       // After its last mount bubblewrap only gives up its capabilities. What is wrong
       // beyond that moment stays wrong.
@@ -236,29 +258,44 @@ export async function openBox(options) {
   if (!over && problems.length === 0) {
     try {
       problems = resources
-        .filter(({ target, sha256 }) => sha256Of(readFileSync(insideBox(init, target))) !== sha256)
+        .filter(({ target, sha256 }) => sha256Of(readFileSync(insideBox(init.pid, target))) !== sha256)
         .map(({ target }) => `${target} has other bytes than were given`);
     } catch (error) {
       problems = [`the package cannot be read: ${error.message}`];
     }
   }
-  if (over || problems.length > 0) {
+  const refuse = async () => {
     const { stderr, failure } = await stop();
     throw new Error(`no box: ${[...problems, failure, stderr.trim()].filter(Boolean).join('; ')}`);
-  }
+  };
+  if (over || problems.length > 0) await refuse();
 
-  const timer = setTimeout(() => { timedOut = true; stop().catch(() => {}); }, seconds * 1000);
+  // Tries for as long as something is left: there is nobody it could report to.
+  const timer = setTimeout(() => { timedOut = true; end(Infinity); }, seconds * 1000);
   ended.then(() => clearTimeout(timer));
   child.stdio[FILTER].end(filter);
+
+  // Like the check before the start, but now the filter has to be in place as well.
+  const problemsNow = () => problemsOf(observeBox(init.pid, same), { ...expected, filtered: true });
+  deadline = Date.now() + SETTLE_MS;
+  do {
+    try {
+      problems = problemsNow();
+    } catch (error) {
+      problems = [`the box cannot be observed: ${error.message}`];
+    }
+    if (problems.length > 0) await sleep(5);
+  } while (!over && problems.length > 0 && Date.now() < deadline);
+  // Nothing can be said any more about a program that has done its work by now.
+  if (!over && problems.length > 0) await refuse();
 
   return {
     child,
     toProgram: child.stdio[CHANNELS.toProgram],
     fromProgram: child.stdio[CHANNELS.fromProgram],
     ended,
-    observe: () => observeBox(init, shared),
-    /** Like the check before the start, but now the filter has to be in place as well. */
-    problems: () => problemsOf(observeBox(init, shared), { ...expected, filtered: true }),
+    observe: () => observeBox(init.pid, same),
+    problems: problemsNow,
     stop,
   };
 }
