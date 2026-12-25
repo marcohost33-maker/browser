@@ -1,7 +1,7 @@
 // What the Electron harness relies on and what can be tested without Electron.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -29,7 +29,8 @@ test('every start of a launcher is counted, nothing else is changed', (t) => {
   const parent = mkdtempSync(path.join(tmpdir(), 'launcher test-'));
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const env = { PATH: '/usr/bin:/bin' };
-  const { read: counts, close } = recorder.createLauncherRecorder({ env, parent });
+  const { read: counts, close, covers } = recorder.createLauncherRecorder({ platform: 'linux', env, parent });
+  assert.equal(covers('mailto'), true);
   assert.deepEqual(counts(), new Map());
   const start = (name) => assert.equal(spawnSync(name, ['mailto:x; touch pwned'], { env, cwd: parent }).status, 0);
   start('xdg-open');
@@ -42,6 +43,39 @@ test('every start of a launcher is counted, nothing else is changed', (t) => {
   assert.deepEqual(readdirSync(parent), []);
 
   const without = {};
-  recorder.createLauncherRecorder({ env: without, parent }).close();
+  recorder.createLauncherRecorder({ platform: 'linux', env: without, parent }).close();
   assert.deepEqual(without, {});
+});
+
+test('on Windows only the scheme of the harness gets a recorder, and only for the time of the measurement', (t) => {
+  const parent = mkdtempSync(path.join(tmpdir(), 'launcher test-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const calls = [];
+  const options = { platform: 'win32', env: { SystemRoot: 'C:\\Windows' }, parent, run: (...call) => calls.push(call) };
+  const { read: counts, close, covers } = recorder.createLauncherRecorder(options);
+  assert.deepEqual(['web+spikeext', 'mailto', 'ms-settings'].map(covers), [true, false, false]);
+
+  const key = 'HKCU\\Software\\Classes\\web+spikeext';
+  assert.ok(calls.every(([program, [verb, name]]) => program === 'reg' && verb === 'add' && name.startsWith(key)));
+  const [, [, name, , , command]] = calls.at(-1);
+  assert.equal(name, `${key}\\shell\\open\\command`);
+  const log = path.join(parent, readdirSync(parent)[0], 'log');
+  assert.equal(command, `"C:\\Windows\\System32\\cmd.exe" /d /s /c "echo recorder>>"${log}""`);
+  writeFileSync(log, 'recorder\r\nrecorder\r\n');
+  assert.deepEqual(counts(), new Map([['recorder', 2]]));
+
+  calls.length = 0;
+  close();
+  assert.deepEqual(calls.map(([, args]) => args), [['delete', key, '/f']]);
+  assert.deepEqual(readdirSync(parent), []);
+
+  // Half a registration does not stay behind.
+  const failing = (program, args) => {
+    calls.push([program, args]);
+    if (args.includes('URL Protocol')) throw new Error('refused');
+  };
+  assert.throws(() => recorder.createLauncherRecorder({ ...options, run: failing }), /refused/);
+  assert.equal(calls.at(-1)[1][0], 'delete');
+  assert.deepEqual(readdirSync(parent), []);
+  assert.equal(recorder.createLauncherRecorder({ ...options, platform: 'darwin' }), null);
 });

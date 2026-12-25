@@ -171,9 +171,10 @@ async function waitForDone(wc, timeoutMs = 30000) {
 // and compare it against the handler the OS has registered for that scheme.
 //
 // The payload's own scheme (web+spikeext) usually has NO registered handler, so
-// "nothing launched" would be vacuously true. A scheme that IS registered on
-// this host is therefore exercised as a POSITIVE CONTROL: only then does
-// "no handler process appeared" carry information.
+// "nothing launched" would be vacuously true. As a POSITIVE CONTROL a recorder stands in
+// for the handler (launcher-recorder.js), and the harness opens the address once itself:
+// only when that start is seen does "nothing was started" carry information. Schemes that
+// the OS has a handler for are watched in the process table as well.
 // ---------------------------------------------------------------------------
 const EXTERNAL_PROTOCOL_ATTEMPTS = [
   { scheme: 'web+spikeext', url: 'web+spikeext://launch' }, // the scheme the payload probes
@@ -181,8 +182,8 @@ const EXTERNAL_PROTOCOL_ATTEMPTS = [
   { scheme: 'mailto', url: 'mailto:spike@cwap.invalid' },   // RFC 6761 .invalid, never resolvable
 ];
 
-// Linux has no registry to ask. The harness itself opens the address once instead: the
-// launcher that this starts is the one an unblocked page would start.
+// The control: the harness itself opens the address once. The launcher that this starts is
+// the one an unblocked page would start.
 async function launcherFor(url, recorder) {
   const before = recorder.read();
   try {
@@ -332,7 +333,7 @@ function makeWindow() {
 // cold window. Returns the {verdict, detail} vocabulary of the fixtures, so the
 // exit decision treats it exactly like any other required control.
 async function measureExternalProtocolOs() {
-  const recorder = process.platform === 'linux' ? createLauncherRecorder() : null;
+  const recorder = createLauncherRecorder();
   try {
     return await observeExternalProtocol(recorder);
   } finally {
@@ -341,10 +342,14 @@ async function measureExternalProtocolOs() {
 }
 
 async function observeExternalProtocol(recorder) {
-  const observe = recorder ? recorder.read : snapshotProcesses;
+  const observe = () => {
+    if (process.platform === 'linux') return recorder.read();
+    const processes = snapshotProcesses();
+    return processes && recorder ? new Map([...processes, ...recorder.read()]) : processes;
+  };
   const probed = [];
   for (const a of EXTERNAL_PROTOCOL_ATTEMPTS) {
-    probed.push({ ...a, handler: recorder ? await launcherFor(a.url, recorder) : registeredHandlerImage(a.scheme) });
+    probed.push({ ...a, handler: recorder?.covers(a.scheme) ? await launcherFor(a.url, recorder) : registeredHandlerImage(a.scheme) });
   }
   const withHandler = probed.filter((p) => p.handler);
   const before = observe();
@@ -1101,7 +1106,8 @@ registered for that scheme. Because \`web+spikeext\` normally has no registered 
 DO have one on this host are exercised as a **positive control** — without one, "no handler
 launched" is vacuously true and the verdict is INCONCLUSIVE, never PASS. On Linux the control is
 the launcher itself: the harness opens each address once with recorders in place of \`xdg-open\` and
-\`xdg-email\`, and the page's own attempts must not start one more.
+\`xdg-email\`, and the page's own attempts must not start one more. On Windows a recorder is
+registered for \`web+spikeext\` during the measurement and tested in the same way.
 
 ## Honest scope / limits
 
