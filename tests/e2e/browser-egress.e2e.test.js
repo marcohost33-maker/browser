@@ -9,17 +9,15 @@
 // any protocol: a blocked request whose connection was still opened is a contact.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import dgram from 'node:dgram';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
-import { networkInterfaces } from 'node:os';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { loadBaseline } from '../../src/security/csp.js';
 import { buildHardenedHeaderMap } from '../../src/security/header-values.js';
 import { launchChromium } from './runner/chromium-pipe.mjs';
+import { closeEndpoints, listenFor } from './runner/foreign-endpoints.mjs';
 
 const BROWSER = process.env.BROWSER_BIN;
 const skip = !BROWSER && 'set BROWSER_BIN to an installed Chromium or Chrome, 152 or later';
@@ -82,35 +80,6 @@ async function serveApp(headers) {
   return app;
 }
 
-/** A foreign endpoint that only this channel knows. */
-async function listenFor(channel) {
-  const endpoint = { contacts: 0, requests: 0 };
-  if (channel === 'webRtcStun') {
-    // ICE does not send from a routable interface to loopback.
-    const address = Object.values(networkInterfaces()).flat()
-      .find((entry) => entry.family === 'IPv4' && !entry.internal)?.address;
-    assert.ok(address, 'the WebRTC channel needs a non-loopback IPv4 interface');
-    const socket = dgram.createSocket('udp4');
-    socket.on('message', () => { endpoint.contacts += 1; endpoint.requests += 1; });
-    await new Promise((resolve) => { socket.bind(0, address, resolve); });
-    servers.push(socket);
-    endpoint.url = `http://${address}:${socket.address().port}/`;
-    return endpoint;
-  }
-  const server = net.createServer((socket) => {
-    endpoint.contacts += 1;
-    socket.on('error', () => {});
-    socket.once('data', () => {
-      endpoint.requests += 1;
-      socket.end('HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok');
-    });
-  });
-  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
-  servers.push(server);
-  endpoint.url = `http://127.0.0.1:${server.address().port}/`;
-  return endpoint;
-}
-
 async function openPage(app) {
   const tab = await browser.open(`${app.origin}/`);
   const deadline = Date.now() + PAGE_MS;
@@ -143,6 +112,7 @@ before(async () => {
 });
 after(async () => {
   await browser?.close();
+  closeEndpoints();
   for (const server of servers) server.close();
 });
 
