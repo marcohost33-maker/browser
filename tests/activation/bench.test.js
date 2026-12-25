@@ -10,9 +10,9 @@ import {
   contentChunks,
   markdownTable,
   planPackage,
+  throughput,
   PROFILES,
   runProfile,
-  throughput,
 } from '../../spike/activation-store/bench.mjs';
 
 function digest(chunks) {
@@ -59,12 +59,6 @@ test('the benchmark measures every operation of one small profile and reports pe
   assert.match(table, /\| smoke \| 8 × 2 KiB = 16 KiB \|/);
 });
 
-test('a slow disk is reported as slow, not as no throughput at all', () => {
-  assert.equal(throughput(8 * 2048, 610), 0.026); // the smoke profile when staging takes 610 ms
-  assert.equal(throughput(64 * 1024 * 1024, 75.26), 850.4);
-  assert.equal(throughput(1024, 0), null);
-});
-
 test('the CI profile set stays within the resource envelope of the store', () => {
   for (const [name, spec] of Object.entries(PROFILES)) {
     assert.ok(spec.resources >= 1 && spec.resources <= 10_000, name);
@@ -75,4 +69,13 @@ test('the CI profile set stays within the resource envelope of the store', () =>
     Object.entries(PROFILES).filter(([, spec]) => spec.ci).map(([name]) => name),
     ['small', 'medium', 'big-object', 'many-tiny'],
   );
+});
+
+test('throughput keeps a small positive rate positive and rounds large ones to one decimal', () => {
+  // 16 KiB in 2 s: 0.0078 MiB/s. Fixed one-decimal rounding made this 0 (Windows CI).
+  assert.equal(throughput(16 * 1024, 2000), 0.0078);
+  assert.ok(throughput(1, 60_000) > 0);
+  assert.equal(throughput(512 * 1024 * 1024, 1000), 512);
+  assert.equal(throughput(3 * 1024 * 1024, 2000), 1.5);
+  assert.equal(throughput(1024, 0), null);
 });
