@@ -31,7 +31,7 @@ capability approval, secure updates, safe extraction or runtime isolation.
 | Package format | OPEN | no `.swbn`, NAR, ZIP or other container selected |
 | Secure update | OPEN | TUF-style evaluation specified in ADR-009; no updater implemented |
 | Runtime | OPEN | Electron is the pragmatic compatibility/harness baseline; no production runtime selected |
-| T3 boundary | OPEN / FAIL-CLOSED | outer OS/container/VM isolation and null-egress evidence required |
+| T3 boundary | OPEN / FAIL-CLOSED | first namespace experiment measured (`spike/outer-sandbox`); independent review and the choice between namespaces and a virtual machine are open |
 | Publisher/capability governance | OPEN | issue #25 |
 | Product evidence | OPEN | issue #14 |
 
@@ -51,6 +51,16 @@ capability approval, secure updates, safe extraction or runtime isolation.
   listener of its own; none leaves under the served headers (Chrome 152 or later,
   ADR-011 proposed; other browsers ignore that header);
 - source-level prevention of application use of raw security primitives.
+
+### Outer Linux box (spike, no T3 claim)
+
+- an unmodified Chrome runs headless in namespaces of its own, built by an ordinary
+  account, with its own sandbox still on;
+- twenty channels of a page without any policy: all reach their endpoint when the same box
+  has the network of the host, none without it;
+- memory, process, CPU, file, scratch and time limits; nothing outlives the box;
+- the supervisor reads the state from the kernel and starts the program only if it matches;
+- package bytes come from the activation store and cannot be changed in the box.
 
 ### Supply-chain and evidence foundation
 
@@ -215,7 +225,8 @@ user has tried it. See `spike/consent-surface/README.md`.
    (#61). Raw-byte ingress (#43), the python-tuf differential (#48), crash-safe
    client persistence (#50) and the #55/#56/#57 recovery fixes are in place.
 5. **Runtime evidence (#23):** exact Electron/CEF versions, sandbox configuration, compatibility and patch-SLA measurements.
-6. **T3 isolation:** outer sandbox/VM profile, OS-level deny, resource limits and independently observed null-egress.
+6. **T3 isolation:** independent review of the namespace experiment, a virtual-machine
+   variant, a display path, and sockets opened by a taken-over browser.
 7. **T2 governance (#25):** publisher admission, capability approval, emergency removal and support lifecycle.
 8. **Release operations (#6):** incident, revocation, rollback, privacy and vulnerability handling.
 
@@ -228,8 +239,8 @@ The next implementation should be small and evidence-producing:
 3. extend the initial TUF harness with raw parsing, delegated publishers,
    differential evidence and atomic persistence/activation;
 4. implement the package verifier only after the exact container/signed-byte decision;
-5. build an Electron compatibility harness with no native bridge and an outer
-   Linux null-egress experiment;
+5. run the Electron compatibility harness (no native bridge, version 44 or later) inside
+   the outer box of `spike/outer-sandbox`;
 6. admit no third-party package and make no T3 claim before independent security evidence.
 
 ## Production-readiness statement

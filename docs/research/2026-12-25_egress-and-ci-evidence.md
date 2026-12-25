@@ -33,6 +33,16 @@
 | Is one clock enough? | No. A monotonic clock may stand still during sleep, a wall clock can be set. | gate reads both |
 | Do two validators agree on a text rule? | Not by themselves: some trim before they count, and engines differ in lookahead, `\p{…}` and `$`. | label contract with plain ranges |
 
+## Outer boundary (Linux)
+
+| Question | Finding | Used in |
+|---|---|---|
+| Can an outer box keep the browser's own sandbox? | Yes, if user namespaces stay available inside. | `spike/outer-sandbox` |
+| Does a network namespace separate every address family? | No. AF_VSOCK is shared by default (kernel source, not measured). | system call filter |
+| Does a system call filter on `socket` suffice? | No, io_uring opens sockets without that call. | filter refuses io_uring |
+| Does bubblewrap's `--block-fd` hold when the supervisor dies? | No, the end of the file opens it. | the filter is the gate |
+| Can Ubuntu 24.04 build the box without the superuser? | Only with an AppArmor profile for `bwrap`. | CI step |
+
 ## Usable later
 
 - **Runtime engine (ADR-006):** Chromium 152 is a floor if the runtime relies on

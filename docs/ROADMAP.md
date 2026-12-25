@@ -71,8 +71,10 @@ capability escalation is accepted.
 - [ ] Enforce one package per process tree and per ephemeral profile/storage partition.
 - [ ] Default-deny navigation, popups, downloads, external protocols, permissions,
   service workers and native bridges.
-- [ ] Build an outer Linux sandbox/namespace/VM null-egress experiment with OS-level
-  network deny, cgroup limits and independent observation.
+- [x] Build an outer Linux sandbox/namespace/VM null-egress experiment with OS-level
+  network deny, cgroup limits and independent observation
+  ([`spike/outer-sandbox`](../spike/outer-sandbox/README.md), namespaces, headless). Gate
+  M4-T3 stays open: no separate review, same kernel, no window.
 
 **Gate M4-T2:** curated signed content runs with no native bridge and bounded
 persistence. **Gate M4-T3:** hostile content is contained by a separately reviewed

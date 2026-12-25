@@ -167,6 +167,12 @@ Deliverables:
 - independent process-tree, socket, DNS and persistence observation;
 - hostile corpus and evidence envelope.
 
+State 2026-12-25: a first experiment with namespaces, limits, package mount and observation
+from outside runs in `security-ci`
+([`spike/outer-sandbox`](../spike/outer-sandbox/README.md)). Open: independent review, a
+virtual machine as the stronger variant, a window, a signed evidence envelope, and what a
+taken-over browser reaches with sockets of its own.
+
 Gate G5-T3: no external flow, DNS lookup, host loopback access, ungated child process
 or persistence artifact; independent review required. Chromium/Electron sandboxing
 alone cannot pass.

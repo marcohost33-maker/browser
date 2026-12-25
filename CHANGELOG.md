@@ -21,6 +21,12 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 - Vertrag fuer Pflicht-Checks (`.github/required-checks.json`,
   `npm run ci:required`): jeder von `main` verlangte Name kommt von genau einem Job,
   der immer laeuft und fehlschlagen kann.
+- Spike `spike/outer-sandbox/` (WS-5): aeussere Linux-Box um einen unveraenderten
+  Browser, gebaut von einem gewoehnlichen Konto mit bubblewrap und systemd. 20 Kanaele
+  einer Seite ohne jede Policy: mit Host-Netz erreichen alle ihr Ziel, ohne Netz keiner.
+  Grenzen fuer Speicher, Prozesse, CPU, Dateien, Platz und Zeit; der Start erfolgt erst,
+  wenn der Kernel die Box von aussen bestaetigt. Laeuft in `security-ci`. Keine
+  T3-Aussage: gleicher Kernel, ohne Fenster, ohne unabhaengiges Review.
 - Spike `spike/consent-surface/`: Vertrag fuer Namen, die ein Paket sich selbst gibt,
   und Entscheidungsautomat fuer "Erlauben". Keine Entscheidung ueber Capabilities.
 - CI fuehrt zwei bisher nie gelaufene Pruefungen aus: volle Crash-Matrix (Linux) und

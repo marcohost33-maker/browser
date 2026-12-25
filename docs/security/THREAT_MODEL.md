@@ -126,6 +126,10 @@ exists yet.
   becomes a cross-app read/persistence and data-remanence channel. Service-worker
   registration, scope, cache and emergency-removal per app identity must be part
   of the runtime design (ADR-006/007), not assumed benign.
+- **Boundary around the engine** — a taken-over browser process ignores every header and
+  every browser policy. `spike/outer-sandbox` measures an outer Linux box: no network,
+  nothing of the host writable, limits, checked from outside before the start. It shares
+  the kernel, runs headless only and has had no independent review, so T3 stays closed.
 - **Engine security-patch SLA** — a T3 runtime carries the engine's full CVE
   surface; the ability to ship an upstream engine fix on the project's own cadence
   is a hard cut criterion (ADR-006), not a convenience.

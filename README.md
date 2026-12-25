@@ -71,7 +71,8 @@ privacy, accessibility or production operations.
 
 For untrusted content, Chromium sandboxing, site isolation and Electron/CEF policy
 are defense in depth. T3 requires an outer OS/container/VM boundary, process-tree
-resource limits, an OS-enforced network deny and independent observation.
+resource limits, an OS-enforced network deny and independent observation. A first
+experiment is in [`spike/outer-sandbox`](spike/outer-sandbox/README.md); it is no T3 claim.
 
 ## Active critical path
 
