@@ -58,6 +58,104 @@
       "covered_by": "the control test of tests/e2e/browser-egress.e2e.test.js in security-ci"
     },
     {
+      "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
+      "test": "control: in the same box with the network of the host every channel reaches the foreign endpoint",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome, on Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
+      "test": "no channel leaves the box, although the browser tries",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome, on Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
+      "test": "a name is looked up in the box and nowhere else",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome, on Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
+      "test": "the box holds while the browser runs, and the sandbox of the browser is on as well",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome, on Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
+      "test": "a package runs from the bytes the activation store verified, and cannot change them",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome, on Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "nothing the program writes outlives the box, and it holds no descriptor of the host",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "scratch space, open files and time end where the limits say",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the system call filter refuses other address families and io_uring",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a detached process ends with the program, and everything with stop()",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the box ends with its supervisor",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the program never starts when the supervisor dies before it has confirmed the box",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box that is not what was asked for is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "memory ends at its limit, inside the box",
+      "runs_when": "Linux with bubblewrap and user namespaces, and systemd with cgroup v2",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the number of processes ends at its limit, inside the box",
+      "runs_when": "Linux with bubblewrap and user namespaces, and systemd with cgroup v2",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
       "file": "tests/e2e/prompt-injection-not-executed.e2e.test.js",
       "test": "ASI01 prompt-injection E2E: malicious MCP tool-result content must not execute as instruction",
       "runs_when": "never: placeholder until an MCP client and a result renderer exist (issue #11)",

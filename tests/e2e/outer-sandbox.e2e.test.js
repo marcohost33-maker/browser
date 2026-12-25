@@ -1,0 +1,177 @@
+// Does the outer box hold when everything in it is hostile? (WS-5, gate G5-T3)
+//
+// The programs here stand for a browser that an attacker controls completely, so nothing
+// in them is trusted: what counts is what the kernel shows from outside. The browser
+// itself runs in outer-sandbox-browser.e2e.test.js.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+import { openBox } from '../../spike/outer-sandbox/box.js';
+import { processesBelow } from '../../spike/outer-sandbox/observe.js';
+import { BASIC, CGROUP, noBox, noLimits } from './runner/box-support.mjs';
+
+// Without the detour over /etc/alternatives, which the box does not have.
+const python = (script, limits) => openBox({ program: realpathSync('/usr/bin/python3'), args: ['-I', '-c', script], limits });
+const shell = (script, options = {}) => openBox({ program: '/bin/sh', args: ['-c', script], limits: BASIC, ...options });
+const run = async (script, options) => (await shell(script, options)).ended;
+
+async function until(condition, what) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const value = await condition();
+    if (value) return value;
+    assert.ok(Date.now() < deadline, `waited in vain: ${what}`);
+    await sleep(20);
+  }
+}
+
+test('nothing the program writes outlives the box, and it holds no descriptor of the host', { skip: noBox }, async () => {
+  const { code, stdout } = await run(`
+    for folder in / /usr /usr/bin /etc /package /dev /proc /proc/sys/kernel /dev/shm /tmp; do
+      ( : > "$folder/probe" ) 2>/dev/null && echo "$folder"
+    done
+    for number in 0 1 2 3 4 5 6 7 8 9; do [ -e "/proc/$$/fd/$number" ] && printf '%s ' "$number"; done
+    exit 0`);
+  assert.equal(code, 0);
+  assert.deepEqual(stdout.trim().split('\n'), ['/dev/shm', '/tmp', '0 1 2 3 4']);
+});
+
+test('scratch space, open files and time end where the limits say', { skip: noBox }, async () => {
+  const limits = { ...BASIC, openFiles: 64, scratchBytes: 1 << 20 };
+  const { stdout } = await run('ulimit -Hn; head -c 9000000 /dev/zero > /tmp/file 2>/dev/null; wc -c < /tmp/file', { limits });
+  assert.deepEqual(stdout.trim().split('\n'), ['64', String(1 << 20)]);
+
+  const started = Date.now();
+  const { timedOut } = await run('trap "" TERM; sleep 60; sleep 60', { limits: { ...limits, seconds: 1 } });
+  assert.equal(timedOut, true);
+  assert.ok(Date.now() - started < 5_000);
+});
+
+test('the system call filter refuses other address families and io_uring', { skip: noBox }, async () => {
+  const { ended } = await python(`
+import ctypes, errno, socket
+def outcome(call):
+    try: call()
+    except OSError as error: return errno.errorcode[error.errno]
+    return 'ok'
+def io_uring():
+    if ctypes.CDLL(None, use_errno=True).syscall(425, 1, ctypes.create_string_buffer(120)) < 0:
+        raise OSError(ctypes.get_errno(), '')
+kinds = dict(unix=1, inet=2, netlink=16, packet=17, bluetooth=31, alg=38, vsock=40)
+print(*(f'{name}:{outcome(lambda: socket.socket(family, socket.SOCK_RAW if name == "netlink" else socket.SOCK_DGRAM).close())}' for name, family in kinds.items()), f'io_uring:{outcome(io_uring)}')`, BASIC);
+  const { stdout, stderr } = await ended;
+  assert.equal(stdout.trim(), 'unix:ok inet:ok netlink:ok packet:EAFNOSUPPORT bluetooth:EAFNOSUPPORT '
+    + 'alg:EAFNOSUPPORT vsock:EAFNOSUPPORT io_uring:EPERM', stderr);
+});
+
+test('a detached process ends with the program, and everything with stop()', { skip: noBox }, async () => {
+  const detach = 'setsid sh -c "trap \'\' HUP TERM; sleep 60" > /dev/null 2>&1 &';
+  const names = (box) => box.observe().processes.map(({ name }) => name);
+
+  const leaving = await shell(`${detach} sleep 0.5`);
+  const before = await until(() => {
+    const { processes } = leaving.observe();
+    return processes.filter(({ name }) => name === 'sleep').length === 2 && processes;
+  }, 'the detached process');
+  await leaving.ended;
+  await until(() => before.every(({ pid, started }) => !processesBelow(pid).some((entry) => entry.started === started)), 'the end of all processes');
+
+  const stopped = await shell(`${detach} wait`);
+  await until(() => names(stopped).includes('sleep'), 'the detached process');
+  assert.deepEqual(stopped.problems(), []);
+  const { signal } = await stopped.stop();
+  assert.equal(signal, 'SIGKILL');
+});
+
+const MODULE = new URL('../../spike/outer-sandbox/box.js', import.meta.url);
+
+/** A supervisor of its own that can be killed; its box writes to our `output`. */
+function supervisor(script) {
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const seen = { output: '' };
+  child.stdout.on('data', (chunk) => { seen.output += chunk; });
+  return { child, seen, drained: new Promise((resolve) => { child.stdout.once('close', resolve); }) };
+}
+
+test('the box ends with its supervisor', { skip: noBox }, async () => {
+  const { child, seen } = supervisor(`
+    import { openBox } from ${JSON.stringify(MODULE)};
+    const box = await openBox({ program: '/bin/sh', args: ['-c', 'sleep 60; :'], limits: ${JSON.stringify(BASIC)} });
+    while (box.observe().processes.length < 3) await new Promise((resolve) => setTimeout(resolve, 20));
+    console.log(JSON.stringify(box.observe().processes.map(({ pid, started }) => ({ pid, started }))));`);
+  const processes = JSON.parse(await until(() => seen.output.includes('\n') && seen.output, 'the box'));
+  child.kill('SIGKILL');
+  await until(() => processes.every(({ pid, started }) => !processesBelow(pid).some((entry) => entry.started === started)), 'the end of the box');
+});
+
+test('the program never starts when the supervisor dies before it has confirmed the box', { skip: noBox }, async () => {
+  const { child, seen, drained } = supervisor(`
+    import { spawn } from 'node:child_process';
+    import { planBox } from ${JSON.stringify(MODULE)};
+    const { argv } = planBox({ program: '/bin/echo', args: ['started'], limits: ${JSON.stringify(BASIC)} });
+    const box = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'inherit', 'ignore', 'pipe', 'pipe', 'pipe', 'pipe'] });
+    box.stdio[5].once('data', () => setTimeout(() => console.log('waiting'), 300));`);
+  await until(() => seen.output.includes('waiting'), 'the box at its gate');
+  child.kill('SIGKILL');
+  await drained; // also held by the box, so this is its end
+  assert.equal(seen.output, 'waiting\n');
+});
+
+test('a box that is not what was asked for is refused before the program starts', { skip: noBox }, async (t) => {
+  // A bubblewrap that quietly leaves something out, as a wrapper or another version could.
+  const folder = await mkdtemp(path.join(tmpdir(), 'other-bwrap-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await chmod(folder, 0o755);
+  const { PATH } = process.env;
+  t.after(() => { process.env.PATH = PATH; });
+  for (const [option, instead, wanted] of [
+    ['--unshare-net', '', /in the net namespace of the host/],
+    ['--unshare-pid', '', /in the pid namespace of the host/],
+    ['--ro-bind', '--bind', /\/usr \(\w+\) is writable/],
+  ]) {
+    await writeFile(path.join(folder, 'bwrap'), `#!/bin/bash
+      given=(); for word; do
+        if [ "$word" = ${option} ]; then given+=(${instead}); else given+=("$word"); fi
+      done
+      PATH=${JSON.stringify(PATH)}; exec bwrap "\${given[@]}"`, { mode: 0o755 });
+    process.env.PATH = `${folder}:${PATH}`;
+    await assert.rejects(shell('echo started'), wanted);
+    process.env.PATH = PATH;
+  }
+});
+
+test('memory ends at its limit, inside the box', { skip: noLimits }, async () => {
+  const box = await shell('tail /dev/zero; echo "ended with $?"; sleep 60', { limits: { ...BASIC, cgroup: CGROUP } });
+  const group = await until(() => {
+    const { controlGroup } = box.observe();
+    return controlGroup.memoryEvents.oom_kill > 0 && controlGroup;
+  }, 'the kernel to end the program');
+  assert.ok(group.memoryPeak <= CGROUP.memoryBytes, `${group.memoryPeak}`);
+  assert.deepEqual(box.problems(), []);
+  assert.match((await box.stop()).stdout, /ended with 137/);
+});
+
+test('the number of processes ends at its limit, inside the box', { skip: noLimits }, async () => {
+  const box = await python(`
+import os, time
+started = 0
+try:
+    for _ in range(${4 * CGROUP.tasks}):
+        if os.fork() == 0: time.sleep(60)
+        started += 1
+except OSError as error:
+    print('refused after', started, error.errno, flush=True)
+time.sleep(60)`, { ...BASIC, cgroup: CGROUP });
+  const group = await until(() => {
+    const { controlGroup } = box.observe();
+    return controlGroup.tasksEvents.max > 0 && controlGroup;
+  }, 'the kernel to refuse a process');
+  assert.ok(group.tasksPeak <= CGROUP.tasks, `${group.tasksPeak}`);
+  assert.match((await box.stop()).stdout, /^refused after \d+ 11$/m); // EAGAIN
+});
