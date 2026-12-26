@@ -1,0 +1,132 @@
+# power-loss-lazyfs — the TUF client's crash matrix under MEASURED power loss.
+#
+# Builds LazyFS (dsrhaslab/lazyfs, a FUSE filesystem that drops unsynced data on
+# command) from pinned commits (scripts/build-lazyfs.mjs) and runs
+# tests/tuf/tuf-client-lazyfs.test.js on it: calibration, a kill-and-cut at every
+# refresh step of three scenarios (K1-K6), a negative control that must be caught,
+# the measured blind spot (directory sync) and a null-backend control.
+#
+# A skip is a failure here (BROWSER_REQUIRE_LAZYFS=1), and the TAP summary must
+# show exactly EXPECTED_TESTS passing tests: a run that silently tested less is
+# red, not green. Advisory until the owner makes it a required check.
+name: power-loss-lazyfs
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/power-loss-lazyfs.yml"
+      - "scripts/build-lazyfs.mjs"
+      - "spike/tuf-offline-metadata/**"
+      - "tests/tuf/**"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/power-loss-lazyfs.yml"
+      - "scripts/build-lazyfs.mjs"
+      - "spike/tuf-offline-metadata/**"
+      - "tests/tuf/**"
+  schedule:
+    - cron: "41 5 * * 4"  # Thursdays 05:41 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lazyfs:
+    name: TUF power-loss matrix on LazyFS
+    # Pinned image: the build and the measurement are tied to this userland
+    # (ubuntu-latest moves between releases).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      EXPECTED_TESTS: "7"
+      EVIDENCE: artifacts/lazyfs
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
+        with:
+          node-version: 22.23.1
+          check-latest: false
+
+      - name: Verify repository toolchain
+        run: npm run toolchain:check
+
+      - name: Install FUSE and the build toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends cmake g++ pkg-config fuse3 libfuse3-dev
+          test -c /dev/fuse
+          mkdir -p "$EVIDENCE"
+          dpkg-query -W -f '${Package} ${Version}\n' fuse3 libfuse3-3 libfuse3-dev > "$EVIDENCE/packages.txt"
+          cat "$EVIDENCE/packages.txt"
+
+      - name: Build LazyFS from pinned commits
+        id: build
+        run: |
+          set -euo pipefail
+          bin="$(node scripts/build-lazyfs.mjs "$RUNNER_TEMP/lazyfs")"
+          cp "$RUNNER_TEMP/lazyfs/provenance.json" "$EVIDENCE/provenance.json"
+          echo "bin=$bin" >> "$GITHUB_OUTPUT"
+          echo "provenance=$RUNNER_TEMP/lazyfs/provenance.json" >> "$GITHUB_OUTPUT"
+
+      - name: Run the power-loss matrix on LazyFS
+        env:
+          BROWSER_REQUIRE_LAZYFS: "1"
+          BROWSER_LAZYFS_BIN: ${{ steps.build.outputs.bin }}
+          BROWSER_LAZYFS_PROVENANCE: ${{ steps.build.outputs.provenance }}
+          BROWSER_TUF_KILL_REPORT: artifacts/lazyfs
+        run: |
+          node --test \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=tap --test-reporter-destination="$EVIDENCE/tap.txt" \
+            tests/tuf/tuf-client-lazyfs.test.js
+
+      - name: Check that the run is complete
+        run: |
+          set -euo pipefail
+          tap="$EVIDENCE/tap.txt"
+          for line in "# tests $EXPECTED_TESTS" "# pass $EXPECTED_TESTS" "# fail 0" \
+                      "# cancelled 0" "# skipped 0" "# todo 0"; do
+            grep -qxF "$line" "$tap" || { echo "TAP summary lacks '$line'"; tail -n 12 "$tap"; exit 1; }
+          done
+          for report in lazyfs-calibration lazyfs-update-v2-v3 \
+                        lazyfs-rotation-reset-timestamp-floor lazyfs-rotation-reset-targets-floor \
+                        lazyfs-negative-file-sync lazyfs-blind-spot-directory-sync; do
+            test -s "$EVIDENCE/$report.json" || { echo "missing evidence $report.json"; exit 1; }
+          done
+
+      - name: Unmount what a failed run left
+        if: ${{ always() }}
+        run: |
+          # Mount points of lazyfs-support.mjs (mkdtemp prefix browser-lazyfs-).
+          awk '$5 ~ /\/browser-lazyfs-/ {print $5}' /proc/self/mountinfo | while read -r mount; do
+            echo "unmounting $mount"
+            fusermount3 -uz "$mount" || true
+          done
+
+      - name: Upload LazyFS evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+        with:
+          name: power-loss-lazyfs-evidence
+          path: artifacts/lazyfs
+          if-no-files-found: error
+          retention-days: 14

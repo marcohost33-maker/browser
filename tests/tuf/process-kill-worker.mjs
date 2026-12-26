@@ -15,6 +15,13 @@
 // The kernel keeps what was written (page cache), so this is the process-crash
 // model, not power loss.
 //
+// `spec.lie` (negative controls of the LazyFS matrix, tuf-client-lazyfs.test.js):
+// `{ fileSync: true }` or `{ directorySync: true }` keeps the step, its log line and
+// its kill point, but acknowledges the sync without performing it. The step
+// sequence is unchanged, so the drift guard still passes; only the durability
+// barrier is gone. A process kill cannot see that (the page cache survives); a
+// matrix that loses unsynced data must.
+//
 // Mode `after-crash`: a fresh process that first OBSERVES the directory exactly as
 // the killed process left it (no write before the observation), then replays the
 // old bundle against a copy, then recovers with the new bundle, twice.
@@ -142,6 +149,7 @@ function instrument({ killAt, log }) {
         recordOp({ op: 'write', name: exact, data: Buffer.from(data).toString('base64') });
       });
       handle.sync = around(`fsync ${name}`, async () => {
+        if (spec.lie?.fileSync === true) return;
         await sync();
         recordOp({ op: 'fsync', name: exact });
       });
@@ -151,6 +159,7 @@ function instrument({ killAt, log }) {
     if (flags === 'r' && lstatSync(path).isDirectory()) {
       const sync = handle.sync.bind(handle);
       handle.sync = around(`fsync-dir ${stepName(path)}`, async () => {
+        if (spec.lie?.directorySync === true) return;
         await sync();
         recordOp({ op: 'fsync-dir', name: inMetadata(path) });
       });

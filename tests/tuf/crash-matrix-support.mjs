@@ -200,12 +200,16 @@ export async function traceRefresh(base, sourceDir, name, bundle, { withOps = fa
   return { status: result.status, steps, failed, ops };
 }
 
-/** Kill a refresh of `metadataDir` before step `killAt` (or after the last). */
-export async function killRefresh(base, metadataDir, tag, bundle, killAt, steps) {
+/**
+ * Kill a refresh of `metadataDir` before step `killAt` (or after the last). `lie`
+ * acknowledges file or directory syncs without performing them (see the worker).
+ */
+export async function killRefresh(base, metadataDir, tag, bundle, killAt, steps, { lie } = {}) {
   const log = join(base, `${tag}.log`);
   const killed = await runWorker(base, {
     mode: 'refresh', metadataDir, now: NOW.toISOString(), mirror: bundle,
     killAt, total: steps.length, log, out: join(base, `${tag}.out.json`),
+    ...(lie ? { lie } : {}),
   });
   assert.equal(killed.signal, 'SIGKILL', `${tag}: not killed (status ${killed.status})\n${killed.stderr}`);
   const lines = await readJsonLines(log);
