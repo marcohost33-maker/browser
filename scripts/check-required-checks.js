@@ -12,6 +12,11 @@
 //     that as success, and the pull request can be merged.
 // .github/required-checks.json records which names main requires. This check reads the
 // workflows of the same commit and refuses both, without network access.
+//
+// Two more mistakes concern every job, required or not:
+//   - without a time limit of its own a job that hangs reports after six hours;
+//   - `test | tee log` is green when the test fails: GitHub starts a step without `shell:`
+//     as `bash -e`, and only `shell: bash` as `bash -eo pipefail`.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -112,6 +117,41 @@ export function checkRequired(contract, workflows) {
   return problems;
 }
 
+/** Whether a script pipes one command into another: `|` outside quotes, comments and `||`. */
+function hasPipeline(script) {
+  const code = script
+    .replace(/\\\n/g, ' ')
+    .replace(/'[^']*'|"(?:[^"\\]|\\[^])*"/g, '""')
+    .replace(/(^|\s)#.*$/gm, '$1');
+  return /(?<![|>])\|(?!\|)/.test(code);
+}
+
+/** What makes any job, required or not, report late or report success too easily. */
+export function checkEveryJob(workflows) {
+  const problems = [];
+  for (const [file, source] of Object.entries(workflows)) {
+    let outline;
+    try {
+      outline = readWorkflow(source, file);
+    } catch {
+      continue; // reported by checkRequired
+    }
+    for (const [id, job] of Object.entries(outline.jobs ?? {})) {
+      // A job that calls a workflow cannot have a limit; the called jobs have theirs.
+      if (!Object.hasOwn(job, 'uses') && !Object.hasOwn(job, 'timeout-minutes')) {
+        problems.push(`${file}, job ${id}: no timeout-minutes; a job that hangs reports after six hours`);
+      }
+      list(job.steps).forEach((step, index) => {
+        if (typeof step.run !== 'string' || !hasPipeline(step.run)) return;
+        const shell = step.shell ?? job.defaults?.run?.shell ?? outline.defaults?.run?.shell;
+        if (shell === 'bash' || /^set -\w*o pipefail$/m.test(step.run)) return;
+        problems.push(`${file}, job ${id}: "${step.name ?? `step ${index + 1}`}" pipes without pipefail; only the last command can fail it`);
+      });
+    }
+  }
+  return problems;
+}
+
 /** Compare the contract with the answer of GET /repos/{owner}/{repo}/rules/branches/{branch}. */
 export function compareLive(contract, rules) {
   const required = rules.filter((rule) => rule.type === 'required_status_checks')
@@ -143,7 +183,7 @@ export function main(argv, { root = repositoryRoot, out = process.stdout } = {})
     return 2;
   }
   const { contract, workflows } = readRepository(root);
-  const problems = checkRequired(contract, workflows);
+  const problems = [...checkRequired(contract, workflows), ...checkEveryJob(workflows)];
   if (live) {
     const result = compareLive(contract, JSON.parse(readFileSync(argv[1], 'utf8')));
     problems.push(...result.problems);

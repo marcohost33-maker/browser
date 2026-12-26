@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checkRequired, compareLive, main, readRepository } from '../../scripts/check-required-checks.js';
+import { checkEveryJob, checkRequired, compareLive, main, readRepository } from '../../scripts/check-required-checks.js';
 import { OutlineError, readWorkflow } from '../../scripts/lib/workflow-outline.js';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -23,6 +23,7 @@ test('the workflows of this repository satisfy the recorded contract', () => {
   const { contract: recorded, workflows } = readRepository(root);
   assert.deepEqual(checkRequired(recorded, workflows), []);
   assert.ok(recorded.contexts.length >= 4);
+  assert.deepEqual(checkEveryJob(workflows), []);
 });
 
 const ACCEPTED = {
@@ -78,6 +79,27 @@ test('refused: a required name that no job or more than one job reports, and an 
   assert.match(checkRequired(contract, { 'a.yml': text, 'b.yml': text })[0], /reported by 2 jobs/);
   assert.deepEqual(checkRequired({ ...contract, contexts: [] }, { 'ci.yml': text }), ['no check is required']);
   assert.match(checkRequired({ ...contract, contexts: ['gate', 'gate'] }, { 'ci.yml': text })[0], /listed twice/);
+});
+
+test('every job has a time limit, and no step hides a failure behind a pipe', () => {
+  const limit = '    timeout-minutes: 5\n';
+  const problems = (parts) => checkEveryJob({ 'ci.yml': workflow({ job: limit, ...parts }) });
+  const step = (...lines) => ({ steps: ['      - name: tests', '        run: |', ...lines.map((line) => `          ${line}`)].join('\n') });
+
+  assert.deepEqual(problems({}), []);
+  assert.match(problems({ job: '' })[0], /gate-job: no timeout-minutes/);
+  assert.deepEqual(problems({ job: '    uses: ./.github/workflows/other.yml\n' }), []);
+
+  for (const lines of [['npm test | tee log'], ['npm test 2>&1 \\', '  | tee log'], ['npm test |& tee log'], ['set -eu', 'npm test | tee log']]) {
+    assert.match(problems(step(...lines))[0] ?? '', /"tests" pipes without pipefail/, lines.join('\n'));
+  }
+  for (const lines of [
+    ['set -euo pipefail', 'npm test | tee log'], ['set -o pipefail', 'npm test | tee log'],
+    ['npm test || exit 1'], ['echo "a | b" \'c | d\''], ['true # a | b'], ['echo x >| file'],
+  ]) assert.deepEqual(problems(step(...lines)), [], lines.join('\n'));
+  assert.deepEqual(problems({ steps: '      - shell: bash\n        run: npm test | tee log' }), []);
+  assert.deepEqual(problems({ job: `${limit}    defaults:\n      run:\n        shell: bash\n`, ...step('npm test | tee log') }), []);
+  assert.match(problems({ steps: '      - shell: sh\n        run: npm test | tee log' })[0], /step 1" pipes/);
 });
 
 test('the contract is compared with GitHub in both directions, and unbound sources are named', () => {
