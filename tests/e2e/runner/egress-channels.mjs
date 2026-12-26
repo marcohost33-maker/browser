@@ -28,7 +28,9 @@ export async function runChannels(openPage, channels, endpointFor, inspect) {
     // Only now, so that no channel competes with pages that are still being opened.
     await Promise.all(batch.map(async (entry) => {
       const start = JSON.stringify([entry.channel, entry.endpoint.url]);
-      if (entry.page) await entry.page.evaluate(`egress.start(...${start})`);
+      // The page answers first and starts the channel afterwards: where a navigation is
+      // refused at once, its frame is replaced, and an answer still under way is lost.
+      if (entry.page) await entry.page.evaluate(`setTimeout(egress.start, 0, ...${start})`);
       else entry.page = await openPage(`#${encodeURIComponent(start)}`);
     }));
     await sleep(WATCH_MS);
