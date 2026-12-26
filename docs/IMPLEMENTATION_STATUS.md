@@ -200,9 +200,11 @@ capability approval, secure updates, safe extraction or runtime isolation.
   artifact;
 - crash matrix over process-crash, posix-strict and ordered-prefix persistence models
   in three platform variants (POSIX, NTFS journal hypothesis, no barrier):
-  58,078/58,078 crash cases consistent, 0 durability violations, 4/4 negative
-  controls detected, 312/312 real-filesystem process crashes on Linux;
-- 36/36 control mutations killed; evidence report bound to exact source digests;
+  67,188/67,188 crash cases consistent, 0 durability violations, 4/4 negative
+  controls detected, 347/347 real-filesystem process crashes on Linux;
+- 41/41 control mutations killed on an assertion of the test they name, five of them
+  barriers that are moved instead of removed; evidence report bound to exact source
+  digests;
 - `activation-store-ci` workflow: tests, platform probe and the real-filesystem
   process-crash matrix on Linux, Windows and macOS, and the control mutations on
   Linux (advisory, path-filtered).

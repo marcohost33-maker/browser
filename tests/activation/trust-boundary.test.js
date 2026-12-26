@@ -149,7 +149,8 @@ test('a directory above the store root that others can rename entries in is refu
   const parent = join(directory, 'shared');
   await mkdir(parent, { mode: 0o700 });
   const root = join(parent, 'store');
-  await open(root, { create: true });
+  // The directory for temporary files is shared itself, with the sticky bit.
+  await assert.doesNotReject(open(root, { create: true }));
 
   for (const mode of [0o770, 0o777, 0o702]) {
     await chmod(parent, mode);
@@ -163,7 +164,7 @@ test('a directory above the store root that others can rename entries in is refu
 
   // With the sticky bit only the owner of an entry can rename or delete it.
   await chmod(parent, 0o1777);
-  await open(root);
+  await assert.doesNotReject(open(root));
 });
 
 test('nothing is created below an insecure directory', { skip: !POSIX }, async (t) => {
@@ -178,7 +179,8 @@ test('nothing is created below an insecure directory', { skip: !POSIX }, async (
 test('an ancestor owned by another account is refused, one owned by the superuser is not', { skip: !POSIX }, async (t) => {
   const directory = await workspace(t);
   const root = join(directory, 'store');
-  await open(root, { create: true });
+  // Asserted, because an ordinary account already meets the rule here: `/` is not its own.
+  await assert.doesNotReject(open(root, { create: true }));
   const io = createNodeIo();
   // Ownership cannot be changed without privileges, so the adapter reports it. It
   // also plays an ordinary account: everything the real account owns appears as
@@ -198,10 +200,13 @@ test('an ancestor owned by another account is refused, one owned by the superuse
     },
   });
 
-  await open(root, { io: ownedBy(me) });
+  await assert.doesNotReject(open(root, { io: ownedBy(me) }));
   await assert.rejects(open(root, { io: ownedBy(stranger) }), rejectsWith('STORE_ROOT_INVALID', /ancestor directory.*another account/));
-  await open(root, { io: ownedBy(0) });
-  await open(root, { io: { ...ownedBy(stranger), currentUserId: null } }, 'an unknown account is not a mismatch');
+  await assert.doesNotReject(open(root, { io: ownedBy(0) }), 'the superuser may own an ancestor');
+  await assert.doesNotReject(
+    open(root, { io: { ...ownedBy(stranger), currentUserId: null } }),
+    'an unknown account is not a mismatch',
+  );
 });
 
 test('ancestors are checked from the file-system root down, and a vanished one is refused', { skip: !POSIX }, async (t) => {

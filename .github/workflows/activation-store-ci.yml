@@ -12,9 +12,9 @@
 # harness use the Node.js standard library only.
 #
 # ADVISORY (not a required check) while #24 is an owner-gated spike: both triggers are
-# path-filtered to the spike tree, so this posts no status on unrelated PRs and must
-# NOT be added to branch protection as required (that would phantom-block docs-only
-# PRs). A real power-loss run is out of reach for hosted runners and stays an open
+# path-filtered to the spike and what its tests load, so this posts no status on
+# unrelated PRs and must NOT be added to branch protection as required (that would
+# phantom-block docs-only PRs). A real power-loss run is out of reach for hosted runners and stays an open
 # gate in spike/activation-store/README.md.
 name: activation-store-ci
 
@@ -22,13 +22,17 @@ on:
   push:
     branches: ["main"]
     paths:
+      - "scripts/lib/**"
       - "spike/activation-store/**"
+      - "spike/tuf-offline-metadata/**"
       - "tests/activation/**"
       - ".github/workflows/activation-store-ci.yml"
   pull_request:
     branches: ["main"]
     paths:
+      - "scripts/lib/**"
       - "spike/activation-store/**"
+      - "spike/tuf-offline-metadata/**"
       - "tests/activation/**"
       - ".github/workflows/activation-store-ci.yml"
 
@@ -64,8 +68,8 @@ jobs:
           # model has no platform in it, so one platform is enough.
           ACTIVATION_MATRIX_FULL: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: node --test "tests/activation/*.test.js"
-      # Every control of the store, reverted one at a time, must make a focused test
-      # fail. Linux only: the boundary mutants need POSIX owner and mode bits, and
+      # Every control of the store, removed or moved one at a time, must make a focused
+      # test fail on an assertion; a crash or a timeout is no kill. Linux only: the boundary mutants need POSIX owner and mode bits, and
       # one platform is enough to show that the tests can see each control.
       - name: control mutations (each must be killed)
         if: runner.os == 'Linux'

@@ -3,7 +3,7 @@
   "sources": {
     "activation-store.js": "1021a228102226b01fdb6b25ac343f6d2ad5a988af5d95eded7d3e32c9f6af21",
     "node-io.js": "05c5ba003faec8187cfa3e8b947aad9d7887242bb96c1cad3ae56fb733edda26",
-    "harness/crash-matrix.js": "8bb9230acf609b846589ca347bb00a0aa827dca0b4978fc71e4f37f0e432a02a",
+    "harness/crash-matrix.js": "d87ac1c3b7199377dec17a7347723434c3849a02c9fd7cd5c6ef38be9eab3bd1",
     "harness/fault-injection.js": "54b9c73032a22b564a75ea100eae848ffb0f20d70453ba310f2c9cf06b3bc8b2",
     "harness/model-fs.js": "44728b5dbfd077f42d7de5e3da7cbf2f4aa5f70e6c0f623fe8222a3ac498b278"
   },
@@ -13,8 +13,8 @@
     "seed": 20260927
   },
   "summary": {
-    "modelCrashCases": 58078,
-    "modelConsistent": 58078,
+    "modelCrashCases": 67188,
+    "modelConsistent": 67188,
     "modelRecoverySuccess": 1,
     "durabilityViolations": 0,
     "negativeControlsDiscriminating": "4/4",
@@ -447,6 +447,112 @@
       }
     },
     {
+      "variant": "directory-sync",
+      "scenario": "collect-after-interrupted-commit",
+      "description": "collect garbage while the visible commit (v3 over v2 and v1) was never made durable",
+      "mutatingOperations": 15,
+      "crashPoints": 16,
+      "durablePoint": null,
+      "durabilityViolations": 0,
+      "models": {
+        "process-crash": {
+          "crashCases": 16,
+          "distinctStates": 16,
+          "consistent": 16,
+          "violationCount": 0,
+          "examples": []
+        },
+        "posix-strict": {
+          "crashCases": 930,
+          "distinctStates": 170,
+          "consistent": 930,
+          "violationCount": 0,
+          "examples": []
+        },
+        "ordered-prefix": {
+          "crashCases": 72,
+          "distinctStates": 14,
+          "consistent": 72,
+          "violationCount": 0,
+          "examples": []
+        },
+        "recovery-crash": {
+          "crashCases": 270,
+          "distinctStates": 270,
+          "consistent": 270,
+          "violationCount": 0,
+          "examples": []
+        },
+        "post-recovery-power-loss/posix-strict": {
+          "crashCases": 924,
+          "distinctStates": 93,
+          "consistent": 924,
+          "violationCount": 0,
+          "examples": []
+        },
+        "post-recovery-power-loss/ordered-prefix": {
+          "crashCases": 92,
+          "distinctStates": 7,
+          "consistent": 92,
+          "violationCount": 0,
+          "examples": []
+        }
+      }
+    },
+    {
+      "variant": "directory-sync",
+      "scenario": "recover-after-interrupted-commit",
+      "description": "recover while the visible commit (v3 over v2 and v1) was never made durable",
+      "mutatingOperations": 18,
+      "crashPoints": 19,
+      "durablePoint": null,
+      "durabilityViolations": 0,
+      "models": {
+        "process-crash": {
+          "crashCases": 19,
+          "distinctStates": 19,
+          "consistent": 19,
+          "violationCount": 0,
+          "examples": []
+        },
+        "posix-strict": {
+          "crashCases": 1122,
+          "distinctStates": 171,
+          "consistent": 1122,
+          "violationCount": 0,
+          "examples": []
+        },
+        "ordered-prefix": {
+          "crashCases": 69,
+          "distinctStates": 14,
+          "consistent": 69,
+          "violationCount": 0,
+          "examples": []
+        },
+        "recovery-crash": {
+          "crashCases": 324,
+          "distinctStates": 324,
+          "consistent": 324,
+          "violationCount": 0,
+          "examples": []
+        },
+        "post-recovery-power-loss/posix-strict": {
+          "crashCases": 1098,
+          "distinctStates": 103,
+          "consistent": 1098,
+          "violationCount": 0,
+          "examples": []
+        },
+        "post-recovery-power-loss/ordered-prefix": {
+          "crashCases": 113,
+          "distinctStates": 7,
+          "consistent": 113,
+          "violationCount": 0,
+          "examples": []
+        }
+      }
+    },
+    {
       "variant": "no-directory-sync",
       "scenario": "create-store",
       "description": "initialise an empty store (directories, then marker)",
@@ -759,6 +865,84 @@
       }
     },
     {
+      "variant": "no-directory-sync",
+      "scenario": "collect-after-interrupted-commit",
+      "description": "collect garbage while the visible commit (v3 over v2 and v1) was never made durable",
+      "mutatingOperations": 15,
+      "crashPoints": 16,
+      "durablePoint": null,
+      "durabilityViolations": 0,
+      "models": {
+        "process-crash": {
+          "crashCases": 16,
+          "distinctStates": 16,
+          "consistent": 16,
+          "violationCount": 0,
+          "examples": []
+        },
+        "ordered-prefix": {
+          "crashCases": 48,
+          "distinctStates": 13,
+          "consistent": 48,
+          "violationCount": 0,
+          "examples": []
+        },
+        "recovery-crash": {
+          "crashCases": 270,
+          "distinctStates": 270,
+          "consistent": 270,
+          "violationCount": 0,
+          "examples": []
+        },
+        "post-recovery-power-loss/ordered-prefix": {
+          "crashCases": 92,
+          "distinctStates": 7,
+          "consistent": 92,
+          "violationCount": 0,
+          "examples": []
+        }
+      }
+    },
+    {
+      "variant": "no-directory-sync",
+      "scenario": "recover-after-interrupted-commit",
+      "description": "recover while the visible commit (v3 over v2 and v1) was never made durable",
+      "mutatingOperations": 18,
+      "crashPoints": 19,
+      "durablePoint": null,
+      "durabilityViolations": 0,
+      "models": {
+        "process-crash": {
+          "crashCases": 19,
+          "distinctStates": 19,
+          "consistent": 19,
+          "violationCount": 0,
+          "examples": []
+        },
+        "ordered-prefix": {
+          "crashCases": 54,
+          "distinctStates": 13,
+          "consistent": 54,
+          "violationCount": 0,
+          "examples": []
+        },
+        "recovery-crash": {
+          "crashCases": 324,
+          "distinctStates": 324,
+          "consistent": 324,
+          "violationCount": 0,
+          "examples": []
+        },
+        "post-recovery-power-loss/ordered-prefix": {
+          "crashCases": 113,
+          "distinctStates": 7,
+          "consistent": 113,
+          "violationCount": 0,
+          "examples": []
+        }
+      }
+    },
+    {
       "variant": "no-barrier",
       "scenario": "create-store",
       "description": "initialise an empty store (directories, then marker)",
@@ -1065,6 +1249,84 @@
           "crashCases": 480,
           "distinctStates": 83,
           "consistent": 480,
+          "violationCount": 0,
+          "examples": []
+        }
+      }
+    },
+    {
+      "variant": "no-barrier",
+      "scenario": "collect-after-interrupted-commit",
+      "description": "collect garbage while the visible commit (v3 over v2 and v1) was never made durable",
+      "mutatingOperations": 15,
+      "crashPoints": 16,
+      "durablePoint": null,
+      "durabilityViolations": 0,
+      "models": {
+        "process-crash": {
+          "crashCases": 16,
+          "distinctStates": 16,
+          "consistent": 16,
+          "violationCount": 0,
+          "examples": []
+        },
+        "ordered-prefix": {
+          "crashCases": 498,
+          "distinctStates": 37,
+          "consistent": 498,
+          "violationCount": 0,
+          "examples": []
+        },
+        "recovery-crash": {
+          "crashCases": 270,
+          "distinctStates": 270,
+          "consistent": 270,
+          "violationCount": 0,
+          "examples": []
+        },
+        "post-recovery-power-loss/ordered-prefix": {
+          "crashCases": 642,
+          "distinctStates": 71,
+          "consistent": 642,
+          "violationCount": 0,
+          "examples": []
+        }
+      }
+    },
+    {
+      "variant": "no-barrier",
+      "scenario": "recover-after-interrupted-commit",
+      "description": "recover while the visible commit (v3 over v2 and v1) was never made durable",
+      "mutatingOperations": 18,
+      "crashPoints": 19,
+      "durablePoint": null,
+      "durabilityViolations": 0,
+      "models": {
+        "process-crash": {
+          "crashCases": 19,
+          "distinctStates": 19,
+          "consistent": 19,
+          "violationCount": 0,
+          "examples": []
+        },
+        "ordered-prefix": {
+          "crashCases": 591,
+          "distinctStates": 37,
+          "consistent": 591,
+          "violationCount": 0,
+          "examples": []
+        },
+        "recovery-crash": {
+          "crashCases": 324,
+          "distinctStates": 324,
+          "consistent": 324,
+          "violationCount": 0,
+          "examples": []
+        },
+        "post-recovery-power-loss/ordered-prefix": {
+          "crashCases": 765,
+          "distinctStates": 71,
+          "consistent": 765,
           "violationCount": 0,
           "examples": []
         }

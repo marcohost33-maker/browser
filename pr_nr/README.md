@@ -11,6 +11,7 @@ Ablage: `pr_nr/PR/<slug>.md` bzw. `pr_nr/NR/<slug>.md`.
 
 | Datum | Typ | Slug | Kurz | Root-Cause / Nutzen |
 |-------|-----|------|------|---------------------|
+| 2026-12-26 | NR | [`exit-code-is-not-a-kill`](NR/exit-code-is-not-a-kill.md) | Mutationspruefung zaehlte jeden Exit-Code ungleich 0 als Fund; vier bis fuenf Mutanten starben nur an einem Absturz, zwei mit verschobener Sperre ueberlebten | "Ging etwas schief?" mit "hat der Test es bemerkt?" verwechselt; Urteil jetzt aus Ereignissen mit gruener Grundlinie, dazu Mutanten, die eine Sperre verschieben |
 | 2026-12-25 | NR | [`hardened-the-box-not-its-keeper`](NR/hardened-the-box-not-its-keeper.md) | Acht Fehler im Supervisor trotz zweier Haertungsrunden: geerbte Descriptoren, stille Zeitgrenze, blockierende Nachricht | Gefragt wurde nur, was das Programm in der Box kann, nicht wann der Waerter davor versagt |
 | 2026-12-25 | NR | [`gate-that-opens-when-nobody-holds-it`](NR/gate-that-opens-when-nobody-holds-it.md) | `--block-fd` von bubblewrap gibt den Start auch frei, wenn der Supervisor stirbt; `stop()` wartete vor dem Aufraeumen | Nur "sagt nein" geprueft, nicht "sagt nichts mehr"; die Freigabe bringt jetzt den Filter mit, ohne den nichts startet |
 | 2026-12-25 | NR | [`clean-environment-with-a-second-reader`](NR/clean-environment-with-a-second-reader.md) | `/proc/1/environ` zeigte dem Programm die Umgebung des Supervisors; kaputte Box liess Tests ueberspringen | Geheimnis am Ziel geloescht statt nicht uebergeben; Voraussetzung mit dem eigenen Code geprueft |

@@ -170,11 +170,11 @@ Section 6 is prototyped, format-neutral, in `spike/activation-store/`. The spike
 payloads as immutable content-addressed objects, so package paths never reach the
 filesystem; it publishes every state through one atomic commit record, binds last-good
 retention to that record, re-establishes every barrier a commit relies on inside the
-commit itself, and recovers fail-closed. Its crash matrix reports 58,078/58,078
+commit itself, and recovers fail-closed. Its crash matrix reports 67,188/67,188
 consistent crash cases across process-crash, posix-strict and ordered-prefix
 persistence models in three platform variants (POSIX directory barrier, NTFS journal
 hypothesis, no barrier) with zero durability violations; all four negative controls
-are detected and 19/19 control mutations are killed. Process crashes on the real
+are detected and 41/41 control mutations are killed. Process crashes on the real
 filesystem run on Linux, Windows and macOS in CI, as does the section 9 benchmark
 (p50/p95 latency and peak memory by package size); its per-platform reports are kept
 as CI artifacts and the spike README records the measured numbers. The measurement

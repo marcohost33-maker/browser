@@ -27,6 +27,17 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 - Vertrag fuer Pflicht-Checks (`.github/required-checks.json`,
   `npm run ci:required`): jeder von `main` verlangte Name kommt von genau einem Job,
   der immer laeuft und fehlschlagen kann.
+- `actionlint` 1.7.12 (Version und SHA-256 gepinnt) laeuft im Pflicht-Check
+  `zizmor workflow audit` mit: GitHub liest einen vertippten Schrittnamen als leeren
+  Wert, nicht als Fehler. Das Inventar externer Werkzeuge kennt jetzt auch Go-Programme
+  (go.mod plus Toolchain) und lehnt Downloads ab, die es nicht auffuehrt.
+- `npm run ci:required` verlangt fuer jeden Job eine Zeitgrenze und fuer jede Pipe
+  `pipefail`.
+- Mutationsurteil (`scripts/lib/mutation-verdict.js`): getoetet ist ein Mutant nur, wenn
+  der genannte Test an einer Behauptung scheitert und vorher gruen war. Der
+  Activation-Store hat fuenf Mutanten mehr, die eine Sperre verschieben statt entfernen,
+  und zwei Crash-Szenarien, ohne die zwei davon ueberlebten: 41/41 getoetet,
+  67'188/67'188 Crash-Faelle konsistent, 347/347 reale Prozess-Crashes (Linux).
 - Spike `spike/outer-sandbox/` (WS-5): aeussere Linux-Box um einen unveraenderten
   Browser, gebaut von einem gewoehnlichen Konto mit bubblewrap und systemd. Von 44
   Kanaelen einer Seite ohne jede Policy erreichen mit Host-Netz 40 ihr Ziel, ohne Netz keiner.
