@@ -132,7 +132,7 @@ crashes. Counts are therefore read from that artifact; this README states none.
 | `keyid-non-canonical` (`keyIdFor` hashes `JSON.stringify(key)`) | python-tuf keyid check only |
 | `snapshot-`, `targets-`, `timestamp-rollback-check-removed` (version floor comparison removed) | unit suite, differential, python-tuf |
 | `retained-version-binding-removed` (#55 version comparison removed) | unit suite only |
-| `client-*` (the mutants of the stateful client, counted in `mutations.json`: trusted-state boundary, ancestor rule, canonical IO path, directory judged on the canonical path, init re-check after `mkdir -p` and its location comparison, private `mkdir`, 5.3.11 reset marker write/order/removal, C5, read-once and read-back, bounded re-read, stale-temp sweep, in-place write, file/directory fsync, durable marker removal) | unit suite only |
+| `client-*` (the mutants of the stateful client, counted in `mutations.json`: trusted-state boundary, ancestor rule, canonical IO path, directory judged on the canonical path, init re-check after `mkdir -p` and its location comparison, private `mkdir`, 5.3.11 reset marker write/order/removal, C5, read-once and read-back, bounded re-read, stale-temp sweep, in-place write, file/directory fsync, durable marker removal, fsync retried after a failure, directory-fsync error swallowed) | unit suite only |
 
 `keyid-non-canonical` shows why the keyid check sits in the oracle: a
 self-consistent drift cannot be seen from inside the code under test.
@@ -143,8 +143,13 @@ the study only for the mutants that set `env: { BROWSER_TUF_KILL_MATRIX: '1' }`
 (in-place write, stale temps kept, verifier code leaked by the read-back, file and
 directory fsync, durable marker removal); every other mutant is judged by the suite
 without them, and the double-kill matrix never runs in the study (no mutant needs
-it), which keeps the study inside the workflow's time budget. The env is recorded
-per mutant in `mutations.json`.
+it), which keeps the study inside the workflow's time budget. The I/O error matrix
+(`tests/tuf/tuf-client-io-error.test.js`, about 13 s) runs likewise only for the
+two mutants that set `env: { BROWSER_TUF_IO_MATRIX: '1' }` (fsync retried after a
+failure, directory-fsync error swallowed); only it can make a call fail. The
+LazyFS matrix never runs in the study: it needs FUSE and its own workflow
+(`power-loss-lazyfs.yml`), and every mutant it could see is already killed by the
+model. The env is recorded per mutant in `mutations.json`.
 
 For each unit kill the report lists the top-level tests that failed
 (`detectors.unit.failed_tests`), so a claim that a named test catches a mutant can
