@@ -183,7 +183,9 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
      heute. Zwei neue Mutanten, die nur diese Matrix sieht, werden beide durch
      I1-Assertions getoetet: `client-fsync-retried-after-failure` und
      `client-directory-fsync-error-swallowed`. Die Studie toetet damit 56/56
-     Mutanten bei sauberer Baseline (Lauf 51873581530, 11,7 min).
+     Mutanten bei sauberer Baseline (Lauf 51873581530, 11,7 min). Nach dem Merge
+     mit #69 (umgebauter Client, `5bc2342`): Studie 78/78 (Lauf 52013504318),
+     LazyFS mit denselben Zahlen (Lauf 52013504312).
   3. `tuf-ed25519-differential` laeuft wie alle anderen Jobs auf dem gepinnten
      Image `ubuntu-24.04`.
 

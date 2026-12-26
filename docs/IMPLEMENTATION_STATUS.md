@@ -190,7 +190,8 @@ capability approval, secure updates, safe extraction or runtime isolation.
   locally green (2026-12-26, Linux, as superuser); 76 source-bound mutants in
   `differential/mutation-study.mjs`, all killed with every detector (unit, Browser
   differential, python-tuf 7.0.1); two more for I/O errors since 2026-12-26
-  (PR #70; 56/56 killed at `6520b33`, before the merge with #69).
+  (PR #70): 78/78 killed, baseline clean, in workflow run 52013504318 on the merge
+  with #69 (`5bc2342`).
 
 ### Activation-store spike (ADR-007a section 6)
 

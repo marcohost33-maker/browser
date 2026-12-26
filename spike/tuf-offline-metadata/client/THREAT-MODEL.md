@@ -248,6 +248,10 @@ Measured on LazyFS in CI (`power-loss-lazyfs`, run 51873581553 at `6520b33`, 202
 | Blind spot: directory fsync acknowledged, not performed | 1 (after return) | Not seen by LazyFS; covered by the model (`client-write-without-directory-fsync`) |
 | Null backend (loses nothing), same file-fsync lie | 1 | Not seen: the detection above comes from lost data, not from the harness |
 
+Repeated with the client as reworked by #69 (roots stored as soon as they are
+verified), on the merge `5bc2342`: run 52013504312, kernel 7.0.0-1018-aws, the
+same step counts and the same results in every row.
+
 ### What a refused refresh keeps
 
 A refresh that ends with an error is no crash, but it leaves a state too. Every root it
