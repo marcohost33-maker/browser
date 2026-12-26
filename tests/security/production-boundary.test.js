@@ -433,6 +433,13 @@ test('Connection-Allowlist is required and names exactly the endpoints of connec
   }
 });
 
+test("connect-src 'none' is refused by the profile alone, not by a Connection-Allowlist nobody could write", () => {
+  const baseline = clone(REAL);
+  baseline.directives['connect-src'] = ["'none'"];
+  const errors = validateHardenedBaseline(baseline);
+  assert.ok(errors.length > 0 && errors.every((error) => /^M1 connect-src must/.test(error)), JSON.stringify(errors));
+});
+
 test('Connection-Allowlist-Report-Only cannot be smuggled onto the served response', () => {
   assert.ok(
     validateSecurityHeaderValues(mutatedHeader('Connection-Allowlist-Report-Only', '(response-origin)')).length >= 1,

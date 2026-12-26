@@ -69,7 +69,9 @@ const REQUIRED_INTEGRITY_POLICY = 'blocked-destinations=(script style)';
 // loosen them.
 function requiredConnectionAllowlist(baseline) {
   const sources = baseline?.directives?.['connect-src'];
-  const endpoints = Array.isArray(sources) ? sources.filter((source) => source !== "'self'") : [];
+  // Keywords ('self', 'none') are no endpoints. Whether they may stand there is decided
+  // by the directive profile; here they must not lead to a value that no header can have.
+  const endpoints = Array.isArray(sources) ? sources.filter((source) => !String(source).startsWith("'")) : [];
   return `(${['response-origin', ...endpoints.map((origin) => `"${origin}"`)].join(' ')})`;
 }
 
