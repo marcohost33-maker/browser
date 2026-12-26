@@ -16,9 +16,12 @@ import {
   evaluateAdvisories,
   evaluateUnqueried,
   EXIT_BLOCKED,
+  dependencyList,
   main,
   osvQueryFor,
   parseCargoLock,
+  parseGoMod,
+  persistent,
   queryOsv,
   readManifest,
 } from '../../scripts/external-tool-evidence.mjs';
@@ -40,17 +43,23 @@ const LOCK = [
   '',
 ].join('\n');
 
+/** The recorded manifest reduced to lychee, for checks of one tool. */
+const lycheeOnly = () => {
+  const manifest = readManifest();
+  return { ...manifest, tools: manifest.tools.filter((tool) => tool.name === 'lychee') };
+};
+
 const json = (value, status = 200) => new Response(JSON.stringify(value), {
   status,
   headers: { 'content-type': 'application/json' },
 });
 
-test('every workflow pins the lychee version, asset and SHA-256 of the manifest', () => {
+test('every workflow pins the version, asset and SHA-256 of the manifest', () => {
   assert.deepEqual(checkWorkflowPins(readManifest()), []);
 });
 
 test('a workflow whose SHA-256 drifts from the manifest is reported', async () => {
-  const manifest = readManifest();
+  const manifest = lycheeOnly();
   const root = await mkdtemp(path.join(tmpdir(), 'browser-tool-pins-'));
   for (const workflow of manifest.tools[0].workflows) {
     const text = await readFile(path.join(repositoryRoot, workflow), 'utf8');
@@ -63,7 +72,7 @@ test('a workflow whose SHA-256 drifts from the manifest is reported', async () =
 });
 
 test('a second, drifting pin in the same workflow is reported too', async () => {
-  const manifest = readManifest();
+  const manifest = lycheeOnly();
   const root = await mkdtemp(path.join(tmpdir(), 'browser-tool-pins-'));
   for (const workflow of manifest.tools[0].workflows) {
     const text = await readFile(path.join(repositoryRoot, workflow), 'utf8');
@@ -73,6 +82,56 @@ test('a second, drifting pin in the same workflow is reported too', async () => 
   const errors = checkWorkflowPins(manifest, root);
   assert.equal(errors.length, manifest.tools[0].workflows.length);
   assert.match(errors[0], /LYCHEE_VERSION 0\.0\.1 != 0\.24\.2/);
+});
+
+test('a release binary that the manifest does not list for a workflow is reported', async () => {
+  const manifest = readManifest();
+  const root = await mkdtemp(path.join(tmpdir(), 'browser-tool-pins-'));
+  await mkdir(path.join(root, '.github/workflows'), { recursive: true });
+  for (const workflow of new Set(manifest.tools.flatMap((tool) => tool.workflows))) {
+    await writeFile(path.join(root, workflow), await readFile(path.join(repositoryRoot, workflow), 'utf8'));
+  }
+  assert.deepEqual(checkWorkflowPins(manifest, root), []);
+  const download = (repository) => `# curl https://github.com/${repository}/releases/download/v1/tool.tar.gz\n`;
+  await writeFile(path.join(root, '.github/workflows/new.yml'), download('someone/tool') + download('lycheeverse/lychee'));
+  assert.deepEqual(checkWorkflowPins(manifest, root), [
+    '.github/workflows/new.yml: downloads a release of https://github.com/someone/tool, which the manifest does not list for it',
+    '.github/workflows/new.yml: downloads a release of https://github.com/lycheeverse/lychee, which the manifest does not list for it',
+  ]);
+});
+
+const GO_MOD = [
+  'module github.com/rhysd/actionlint', '', 'go 1.25.0', '', 'require (', '\tgolang.org/x/sys v0.42.0',
+  '\tgo.yaml.in/yaml/v4 v4.0.0-rc.3 // a comment', ')', '', 'require (', '\tgithub.com/mattn/go-isatty v0.0.20 // indirect', ')',
+  '', 'require example.org/single v1.0.0', '',
+].join('\n');
+
+test('a go.mod is read with its indirect modules and the toolchain that built the binary', () => {
+  assert.deepEqual(parseGoMod(GO_MOD, '1.26.1').map(({ name, version }) => `${name}@${version}`), [
+    'golang.org/x/sys@v0.42.0', 'go.yaml.in/yaml/v4@v4.0.0-rc.3', 'github.com/mattn/go-isatty@v0.0.20',
+    'example.org/single@v1.0.0', 'stdlib@1.26.1',
+  ]);
+  assert.throws(() => parseGoMod('module x\n', '1.26.1'), /requires no module/);
+  assert.throws(() => parseGoMod(GO_MOD), /needs the toolchain/);
+  assert.throws(() => parseGoMod(`${GO_MOD}\nreplace a => b v1.0.0\n`, '1.26.1'), /not supported/);
+  assert.throws(() => parseGoMod('require (\n\tno-version\n)\n', '1.26.1'), /without name and version/);
+});
+
+test('Go modules are looked up in the Go ecosystem, without the "v" of their versions', () => {
+  const queries = parseGoMod(GO_MOD, '1.26.1').map((entry) => osvQueryFor(entry).query);
+  assert.deepEqual(queries[0], { package: { ecosystem: 'Go', name: 'golang.org/x/sys' }, version: '0.42.0' });
+  assert.deepEqual(queries.at(-1), { package: { ecosystem: 'Go', name: 'stdlib' }, version: '1.26.1' });
+});
+
+test('a tool has exactly one dependency list, and the inventory names its kind', () => {
+  const tool = readManifest().tools.find((entry) => entry.name === 'actionlint');
+  assert.equal(dependencyList(tool).label, 'go.mod');
+  const { go_mod: _, ...none } = tool;
+  assert.throws(() => dependencyList(none), /exactly one of/);
+  assert.throws(() => dependencyList({ ...tool, cargo_lock: tool.go_mod }), /exactly one of/);
+  const doc = buildSpdx(tool, parseGoMod(GO_MOD, tool.go_mod.toolchain), '2026-12-26T00:00:00Z');
+  assert.equal(doc.packages[1].externalRefs[0].referenceLocator, 'pkg:golang/golang.org/x/sys@v0.42.0');
+  assert.match(doc.comment, /^Packages are the go\.mod /);
 });
 
 test('parseCargoLock reads every package and refuses an empty lock', () => {
@@ -201,16 +260,25 @@ test('only crates.io registry entries are queried by name; git by commit; the re
 test('a blocking run writes both evidence files and exits 3, distinct from evidence errors (#60 review)', async () => {
   const lock = `${LOCK}\n[[package]]\nname = "alt"\nversion = "1.0.0"\nsource = "registry+https://example.test/index"\n`;
   const base = readManifest();
+  const [lychee, actionlint] = base.tools;
   const manifestFor = (policy) => ({
     ...base,
     advisory_policy: policy,
-    tools: [{ ...base.tools[0], cargo_lock: { ...base.tools[0].cargo_lock, sha256: sha256Hex(lock) } }],
+    tools: [
+      { ...lychee, cargo_lock: { ...lychee.cargo_lock, sha256: sha256Hex(lock) } },
+      { ...actionlint, go_mod: { ...actionlint.go_mod, sha256: sha256Hex(GO_MOD) } },
+    ],
   });
   const fake = async (url, init) => {
-    if (url === base.tools[0].cargo_lock.url) return new Response(lock, { status: 200 });
+    if (url === lychee.cargo_lock.url) return new Response(lock, { status: 200 });
+    if (url === actionlint.go_mod.url) return new Response(GO_MOD, { status: 200 });
     if (url.endsWith('/v1/querybatch')) {
       const { queries } = JSON.parse(init.body);
-      return json({ results: queries.map(() => ({ vulns: [{ id: 'RUSTSEC-x' }] })) });
+      return json({
+        results: queries.map(({ package: { ecosystem, name } }) => (
+          { vulns: ecosystem === 'crates.io' || name === 'stdlib' ? [{ id: 'RUSTSEC-x' }] : [] }
+        )),
+      });
     }
     if (url.endsWith('/v1/vulns/RUSTSEC-x')) return json({ id: 'RUSTSEC-x', aliases: [] });
     throw new Error(`unexpected request ${url}`);
@@ -220,11 +288,14 @@ test('a blocking run writes both evidence files and exits 3, distinct from evide
     const files = ['--spdx', path.join(dir, 's.json'), '--audit', path.join(dir, 'a.json')];
     assert.equal(await main(files, fake, { manifest: manifestFor(policy) }), expected, policy);
     const audit = JSON.parse(await readFile(path.join(dir, 'a.json'), 'utf8'));
-    assert.equal(JSON.parse(await readFile(path.join(dir, 's.json'), 'utf8')).spdxVersion, 'SPDX-2.3');
+    const inventories = JSON.parse(await readFile(path.join(dir, 's.json'), 'utf8'));
+    assert.deepEqual(inventories.map((entry) => entry.spdxVersion), ['SPDX-2.3', 'SPDX-2.3']);
     assert.deepEqual(audit.tools[0].unqueried.map((entry) => entry.package), ['lychee', 'alt']);
     assert.deepEqual(audit.tools[0].blocking, policy === 'block'
       ? ['rustls_webpki@0.103.9 RUSTSEC-x', 'alt@1.0.0 not queried: source is not the crates.io registry']
       : []);
+    assert.deepEqual([audit.tools[1].go_mod_sha256, audit.tools[1].unqueried], [sha256Hex(GO_MOD), []]);
+    assert.deepEqual(audit.tools[1].blocking, policy === 'block' ? ['stdlib@1.26.1 RUSTSEC-x'] : []);
   }
   assert.equal(EXIT_BLOCKED, 3);
 });
@@ -309,4 +380,41 @@ test('usage errors exit 2 without touching the network', async () => {
   const noNetwork = async () => { throw new Error('network used'); };
   assert.equal(await main(['--spdx', 'only-one.json'], noNetwork), 2);
   assert.equal(await main(['--audit', 'a.json', '--spdx'], noNetwork), 2);
+});
+
+test('a passing failure is asked again, a final answer is not, and a lasting failure stays one', async () => {
+  const url = 'https://example.invalid/lock';
+  // `answers`: a status, an error, or a response whose body breaks off.
+  const ask = async (...answers) => {
+    let calls = 0;
+    const fake = async (_, init) => {
+      assert.equal(init.method, 'POST');
+      assert.ok(init.signal instanceof AbortSignal, 'without a limit an attempt can wait for ever');
+      const answer = answers[Math.min(calls, answers.length - 1)];
+      calls += 1;
+      if (answer instanceof Error) throw answer;
+      return typeof answer === 'number' ? new Response(`body ${answer}`, { status: answer }) : answer();
+    };
+    const result = await persistent(fake, [0, 0])(url, { method: 'POST' })
+      .then(async (response) => `${response.status} ${await response.text()}`, (error) => error.message);
+    return [result, calls];
+  };
+  const broken = () => new Response(new ReadableStream({ pull: (stream) => stream.error(new Error('broke off')) }));
+  const refused = new TypeError('fetch failed', { cause: new Error('ECONNRESET') });
+
+  assert.deepEqual(await ask(200), ['200 body 200', 1]);
+  assert.deepEqual(await ask(503, 200), ['200 body 200', 2]);
+  assert.deepEqual(await ask(429, 500, 200), ['200 body 200', 3]);
+  assert.deepEqual(await ask(refused, broken, 200), ['200 body 200', 3]);
+  assert.deepEqual(await ask(404, 200), ['404 body 404', 1]);
+  assert.deepEqual(await ask(503), ['503 body 503', 3]);
+  assert.deepEqual(await ask(refused), [`${url}: ECONNRESET`, 3]);
+});
+
+test('the evidence run itself asks again', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'external-tool-'));
+  const statuses = [503, 404];
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: statuses.shift() }));
+  await assert.rejects(main(['--spdx', path.join(dir, 's.json'), '--audit', path.join(dir, 'a.json')]), /HTTP 404/);
+  assert.deepEqual(statuses, []);
 });

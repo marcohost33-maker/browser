@@ -8,7 +8,8 @@
 // for them, otherwise it could not detect a broken protocol at all.
 //
 // Invariants after `recover()`:
-// - recovery succeeds and the committed state is exactly the old or the new one;
+// - recovery succeeds and the committed state is exactly the old or the new one
+//   (or, after a predecessor's interrupted commit, the last durable one);
 // - active, last-good and commit bindings fully verify (every object re-hashed);
 // - no temporary file, commit temporary or lock remains;
 // - under a variant whose barrier the model honours, a state that was durably
@@ -148,6 +149,30 @@ function bindingKey(bindings) {
     .map(([name, entry]) => `${name}=${entry.digest}`).join(',');
 }
 
+// A predecessor that died between the rename of its commit and the barrier behind it:
+// the commit is visible, but a power loss can still bring back the one before it, which
+// needs the objects the visible commit no longer reaches.
+const interruptedCommit = {
+  io(io) {
+    let published = false;
+    const crashWhen = (kind, path) => {
+      if (published) return true;
+      published = kind === 'rename' && /[\\/]state[\\/]CURRENT$/.test(path);
+      return false;
+    };
+    return createCrashingIo(io, { crashWhen }).io;
+  },
+  async run(env) {
+    try {
+      await install(await env.open(), 3);
+    } catch (error) {
+      if (error instanceof SimulatedCrash) return;
+      throw error;
+    }
+    throw new Error('the predecessor was supposed to die behind its commit rename');
+  },
+};
+
 export const SCENARIOS = Object.freeze([
   {
     name: 'create-store',
@@ -274,6 +299,34 @@ export const SCENARIOS = Object.freeze([
       }
     },
   },
+  ...[
+    {
+      name: 'collect-after-interrupted-commit',
+      description: 'collect garbage while the visible commit (v3 over v2 and v1) was never made durable',
+      run: (store) => store.collectGarbage({ breakStaleLock: 'if-provably-stale' }),
+    },
+    {
+      name: 'recover-after-interrupted-commit',
+      description: 'recover while the visible commit (v3 over v2 and v1) was never made durable',
+      run: (store) => store.recover(),
+    },
+  ].map(({ name, description, run }) => ({
+    name,
+    description,
+    allowedAfterRecovery: ['durable', 'new'],
+    async setup(env) {
+      const store = await env.open({ create: true });
+      await install(store, 1);
+      await install(store, 2);
+    },
+    unsyncedSetup: interruptedCommit,
+    async operation(env) {
+      await run(await env.open());
+    },
+    async reconcile(store) {
+      await ensureActive(store, 3);
+    },
+  })),
 ]);
 
 export const NEGATIVE_CONTROLS = Object.freeze([
@@ -356,6 +409,9 @@ async function observe(io, root) {
   }
   return tupleOf(await store.status());
 }
+
+// A state nobody can open is a finding with a crash point, not the end of the matrix.
+const observeAfterCrash = (io, root) => observe(io, root).catch((error) => `observe-failed:${describe(error)}`);
 
 async function hygiene(io, root) {
   const out = [];
@@ -460,9 +516,11 @@ function durablePoint(trace, root, barrier) {
 
 // Whether the new state must be durable when the operation was interrupted before
 // its `crashAt`-th mutating call. `crashAt === mutations + 1` is the uninterrupted
-// run: whatever the trace shows, a returned operation has committed durably.
+// run: whatever the trace shows, a returned operation has committed durably, and it
+// has settled what a predecessor left visible but not durable.
 function committedAt(base, crashAt) {
-  if (crashAt === base.mutations + 1) return base.expected.new !== base.expected.old;
+  const { durable, old, new: next } = base.expected;
+  if (crashAt === base.mutations + 1) return next !== old || next !== durable;
   return base.durableAt !== null && base.durableAt <= crashAt - 2;
 }
 
@@ -484,10 +542,12 @@ function record(target, violations, context) {
 
 // Setup that must stay visible but not durable (a predecessor whose barriers never
 // ran); it runs after the durable checkpoint, through the scenario's own io wrapper.
+// Returns the durable state, which is the visible one when there is no such setup.
 async function runUnsyncedSetup(scenario, io, root) {
+  const durable = await observe(io, root);
   const unsynced = scenario.unsyncedSetup;
-  if (unsynced === undefined) return;
-  await unsynced.run(environment(unsynced.io(io), root, 'setup'));
+  if (unsynced !== undefined) await unsynced.run(environment(unsynced.io(io), root, 'setup'));
+  return durable;
 }
 
 async function prepareModel(variant, scenario, wrap) {
@@ -495,14 +555,14 @@ async function prepareModel(variant, scenario, wrap) {
   await machine.io().mkdir(MODEL_PARENT);
   await scenario.setup(environment(machine.io(), MODEL_ROOT, 'setup'));
   machine.checkpoint();
-  await runUnsyncedSetup(scenario, machine.io(), MODEL_ROOT);
+  const durable = await runUnsyncedSetup(scenario, machine.io(), MODEL_ROOT);
   const old = await observe(machine.io(), MODEL_ROOT);
   const run = machine.clone();
   const crashing = createCrashingIo(wrap(run.io()));
   await scenario.operation(environment(crashing.io, MODEL_ROOT, 'operation'));
   return {
     machine,
-    expected: { old, new: await observe(run.io(), MODEL_ROOT) },
+    expected: { durable, old, new: await observe(run.io(), MODEL_ROOT) },
     mutations: crashing.trace.length,
     durableAt: durablePoint(crashing.trace, MODEL_ROOT, variant.barrier),
   };
@@ -559,7 +619,7 @@ async function checkPostRecoveryPowerLoss(recovered, recoveredTuple, scenario, e
       let violations = target.cache.get(fingerprint);
       if (violations === undefined) {
         target.counter.distinctStates += 1;
-        const before = await observe(state.io(), MODEL_ROOT);
+        const before = await observeAfterCrash(state.io(), MODEL_ROOT);
         violations = [];
         if (variant.durable.has(model) && before !== recoveredTuple) violations.push('recovery-barrier-lost');
         violations.push(...(await recoverAndCheck(state.io(), MODEL_ROOT, 'post-recovery', scenario, expected)).violations);
@@ -625,7 +685,7 @@ export async function runModelMatrix({
             let cached = target.cache.get(fingerprint);
             if (cached === undefined) {
               target.counter.distinctStates += 1;
-              const before = await observe(state.io(), MODEL_ROOT);
+              const before = await observeAfterCrash(state.io(), MODEL_ROOT);
               const result = await recoverAndCheck(state.io(), MODEL_ROOT, 'recovery', scenario, base.expected);
               const violations = [...result.violations];
               if (violations.length === 0) violations.push(...await reconcileAndCheck(state.io(), MODEL_ROOT, scenario, base.expected));
@@ -676,7 +736,7 @@ export async function runNegativeControls({ controls = NEGATIVE_CONTROLS, sample
           let cached = cache.get(fingerprint);
           if (cached === undefined) {
             target.distinctStates += 1;
-            const before = await observe(state.io(), MODEL_ROOT).catch((failure) => `observe-failed:${describe(failure)}`);
+            const before = await observeAfterCrash(state.io(), MODEL_ROOT);
             const { violations } = await recoverAndCheck(state.io(), MODEL_ROOT, 'recovery', scenario, base.expected);
             cached = { before, violations };
             cache.set(fingerprint, cached);
@@ -715,7 +775,7 @@ export async function runRealFsProcessCrashMatrix({ scenarios = SCENARIOS, baseD
       await io.mkdir(join(template, 'apps'), 0o700);
       const templateRoot = join(template, 'apps', 'store');
       await scenario.setup(environment(io, templateRoot, 'setup'));
-      await runUnsyncedSetup(scenario, io, templateRoot);
+      const durable = await runUnsyncedSetup(scenario, io, templateRoot);
       const old = await observe(io, templateRoot);
 
       const baselineDirectory = join(workspace, `${scenario.name}-baseline`);
@@ -723,7 +783,7 @@ export async function runRealFsProcessCrashMatrix({ scenarios = SCENARIOS, baseD
       const baselineRoot = join(baselineDirectory, 'apps', 'store');
       const counting = createCrashingIo(io);
       await scenario.operation(environment(counting.io, baselineRoot, 'operation'));
-      const expected = { old, new: await observe(io, baselineRoot) };
+      const expected = { durable, old, new: await observe(io, baselineRoot) };
       const mutations = counting.trace.length;
 
       const target = counter();

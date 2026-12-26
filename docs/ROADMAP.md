@@ -1,6 +1,6 @@
 # ROADMAP — `browser`
 
-- Updated: 2026-09-29
+- Updated: 2026-12-26
 - Scope: only `marcohost33-maker/browser`
 - Product: standalone native offline web-application runtime
 - Delivery order: T1 → T2 → T3; T1 first release, T3 north star
@@ -48,6 +48,10 @@ successful recovery for every injected interruption.
 
 - [x] Implement an initial dependency-free top-level-role offline verification
   harness with adversarial rollback/freeze/mix-and-match/capability tests.
+- [x] Compare the verifier and whole refreshes of the stateful client with an independent
+  implementation, python-tuf ([`differential/`](../spike/tuf-offline-metadata/differential/README.md)),
+  and run the official TUF conformance suite in the project profile
+  ([`conformance/`](../spike/tuf-offline-metadata/conformance/README.md)).
 - [ ] Ratify or reject ADR-009 after the complete measured TUF v1.0.35 spike.
 - [ ] Define root, targets/delegations, snapshot and timestamp roles and thresholds.
 - [ ] Keep package identity, publisher admission, capability approval and update
@@ -65,14 +69,20 @@ capability escalation is accepted.
 - [ ] Execute #23 with exact versions and reproducible fixtures.
 - [ ] Use Electron as the pragmatic T2 compatibility/harness baseline.
 - [ ] Record CEF exit criteria; evaluate it only when Electron fails a measured
-  requirement.
+  requirement. Proposed with a weekly measurement of the delay between engine fix and
+  Electron release (ADR-006, "Engine patch responsibility"); the limits are the owner's.
 - [ ] Reject a project-owned Chromium fork unless staffing and patch-SLA evidence
   changes materially.
 - [ ] Enforce one package per process tree and per ephemeral profile/storage partition.
 - [ ] Default-deny navigation, popups, downloads, external protocols, permissions,
   service workers and native bridges.
-- [ ] Build an outer Linux sandbox/namespace/VM null-egress experiment with OS-level
-  network deny, cgroup limits and independent observation.
+- [x] Build an outer Linux sandbox/namespace/VM null-egress experiment with OS-level
+  network deny, cgroup limits and independent observation
+  ([`spike/outer-sandbox`](../spike/outer-sandbox/README.md), namespaces, headless). Gate
+  M4-T3 stays open: no separate review, same kernel, no window.
+
+- [x] Run the Electron harness of ADR-006 with every control exercised: on Linux inside that
+  box, without a display, and on Windows (`runtime-eval-ci`). No runtime is selected.
 
 **Gate M4-T2:** curated signed content runs with no native bridge and bounded
 persistence. **Gate M4-T3:** hostile content is contained by a separately reviewed

@@ -1,24 +1,32 @@
 #!/usr/bin/env node
 // Mutation check for the activation store: reverts one control at a time and requires
-// that at least one focused test fails. A control whose removal keeps every test green
-// is not tested. The source file is restored on exit, including on SIGINT/SIGTERM, and
-// its digest is verified afterwards.
+// that a named test notices it. A control whose removal keeps every test green is not
+// tested.
 //
 //   node spike/activation-store/harness/mutation-check.mjs
 //
-// Mutations are exact source substitutions. When the store changes, a mutation that no
-// longer applies is reported as NOT-APPLIED and fails the run: the list must follow the
-// code instead of silently shrinking.
+// "Notices" means that an assertion in the named test failed. A run that only crashed,
+// hung or matched no test has its own verdict and fails the check, and so does a test
+// that is red without any change (scripts/lib/mutation-verdict.js). Mutations are exact
+// source substitutions. One that no longer applies is NOT-APPLIED and fails the check
+// too: the list must follow the code instead of silently shrinking.
+//
+// Every run works on a copy in the temporary directory; the checkout is only read.
 
-import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { applyEdits, isBaseline, judgeRun, VERDICTS } from '../../../scripts/lib/mutation-verdict.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(here, '..', '..', '..');
-const source = path.join(here, '..', 'activation-store.js');
+const SOURCE = 'spike/activation-store/activation-store.js';
+const source = path.join(repository, SOURCE);
+// Per run. The slowest witness needs a few seconds; a mutant that loops needs forever.
+const TIME_LIMIT_MS = 120_000;
 const storeTests = 'tests/activation/activation-store.test.js';
 const matrixTests = 'tests/activation/crash-matrix.test.js';
 const boundaryTests = 'tests/activation/trust-boundary.test.js';
@@ -276,50 +284,160 @@ export const MUTATIONS = Object.freeze([
     test: storeTests,
     pattern: 'foreign content',
   },
+  // A barrier can also be there and come too late. These move one instead of removing it.
+  {
+    name: 'the commit record is synced only after its rename',
+    from: 'await this._writeTempDurably(temp, bytes, PRIVATE_FILE_MODE, this.limits.recordBytes);',
+    to: 'const late = await this.io.createExclusive(temp, PRIVATE_FILE_MODE); await late.write(bytes); await late.close();',
+    test: matrixTests,
+    pattern: 'every crash point',
+  },
+  {
+    name: 'the commit is published before the object directories are synced',
+    edits: [
+      {
+        from: 'await this._syncDirectories(stats.dirtyDirectories);\n      const commit = {',
+        to: 'const commit = {',
+      },
+      {
+        from: 'const commitBarrier = await this._writeCommit(commit);',
+        to: 'const commitBarrier = await this._writeCommit(commit); await this._syncDirectories(stats.dirtyDirectories);',
+      },
+    ],
+    test: matrixTests,
+    pattern: 'every crash point',
+  },
+  {
+    name: 'objects are collected before the commit that displaces them',
+    from: 'const commitBarrier = await this._writeCommit(commit);\n      const gc = await this._collectGarbageAfterCommit(commit);',
+    to: 'const gc = await this._collectGarbageAfterCommit(commit);\n      const commitBarrier = await this._writeCommit(commit);',
+    test: matrixTests,
+    pattern: 'every crash point',
+  },
+  {
+    name: 'an explicit collection deletes before the visible commit is durable',
+    from: "await this._publishBarrier(this.path('state', 'CURRENT'), this.path('state'));\n      return this._collectGarbage(commit);",
+    to: "const report = await this._collectGarbage(commit);\n      await this._publishBarrier(this.path('state', 'CURRENT'), this.path('state'));\n      return report;",
+    test: matrixTests,
+    pattern: 'every crash point',
+  },
+  {
+    name: 'recovery collects before the visible commit is durable',
+    edits: [
+      {
+        from: "report.commitBarrier = await this._publishBarrier(this.path('state', 'CURRENT'), this.path('state'));\n      if (commit === null) {",
+        to: 'if (commit === null) {',
+      },
+      {
+        from: "removedTemporary: 0, anomalies: [] };\n      return report;",
+        to: "removedTemporary: 0, anomalies: [] };\n      report.commitBarrier = await this._publishBarrier(this.path('state', 'CURRENT'), this.path('state'));\n      return report;",
+      },
+    ],
+    test: matrixTests,
+    pattern: 'every crash point',
+  },
 ]);
 
-const digest = (text) => createHash('sha256').update(text).digest('hex');
+const copied = [
+  'package.json',
+  'scripts/lib',
+  'spike/activation-store',
+  'spike/tuf-offline-metadata/client',
+  'spike/tuf-offline-metadata/strict-json.js',
+  'spike/tuf-offline-metadata/tuf-offline.js',
+  'tests/activation',
+];
 
-function main() {
-  const original = readFileSync(source, 'utf8');
-  const originalDigest = digest(original);
-  const restore = () => writeFileSync(source, original);
-  const onSignal = (signal) => {
-    restore();
-    process.stderr.write(`\n${signal}: source restored\n`);
-    process.exit(130);
-  };
-  process.on('SIGINT', onSignal);
-  process.on('SIGTERM', onSignal);
+const editsOf = (mutation) => mutation.edits ?? [{ from: mutation.from, to: mutation.to }];
 
-  const rows = [];
-  try {
-    for (const mutation of MUTATIONS) {
-      const occurrences = original.split(mutation.from).length - 1;
-      if (occurrences !== 1) {
-        rows.push({ name: mutation.name, result: `NOT-APPLIED (${occurrences} matches)` });
-        continue;
+/** Run one test file against `text` as the store, in a copy of its own. */
+function run(text, { test, pattern }) {
+  const root = mkdtempSync(path.join(tmpdir(), 'activation-mutation-'));
+  return new Promise((resolve, reject) => {
+    for (const name of copied) cpSync(path.join(repository, name), path.join(root, name), { recursive: true });
+    writeFileSync(path.join(root, SOURCE), text);
+    const eventFile = path.join(root, 'events.jsonl');
+    const env = { ...process.env };
+    // Set by a surrounding `node --test`; the child would then report to that one.
+    delete env.NODE_TEST_CONTEXT;
+    const reporter = pathToFileURL(path.join(repository, 'scripts/lib/test-event-reporter.mjs')).href;
+    const child = spawn(process.execPath, [
+      '--test', '--test-name-pattern', pattern,
+      `--test-reporter=${reporter}`, `--test-reporter-destination=${eventFile}`,
+      test,
+      // Its own group on POSIX: node --test starts another process per file, and a
+      // mutant that hangs would leave that one behind.
+    ], { cwd: root, env, stdio: 'ignore', detached: process.platform !== 'win32' });
+    const stop = () => {
+      try {
+        if (process.platform === 'win32') child.kill('SIGKILL');
+        else process.kill(-child.pid, 'SIGKILL');
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error;
       }
-      writeFileSync(source, original.replace(mutation.from, mutation.to));
-      const run = spawnSync(process.execPath, ['--test', '--test-name-pattern', mutation.pattern, mutation.test], {
-        cwd: repository,
-        encoding: 'utf8',
-      });
-      rows.push({ name: mutation.name, result: run.status === 0 ? 'SURVIVED' : 'KILLED' });
-      restore();
-    }
-  } finally {
-    restore();
-  }
+    };
+    running.add(stop);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; stop(); }, TIME_LIMIT_MS);
+    child.once('error', reject);
+    child.once('close', (exitCode) => {
+      clearTimeout(timer);
+      running.delete(stop);
+      const events = existsSync(eventFile)
+        ? readFileSync(eventFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+        : [];
+      resolve(judgeRun({ events, witness: pattern, exitCode, timedOut }));
+    });
+  }).finally(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+}
 
-  if (digest(readFileSync(source, 'utf8')) !== originalDigest) {
-    process.stderr.write('source was not restored byte for byte\n');
-    return 2;
+const running = new Set();
+
+async function inParallel(items, work) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await work(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(items.length, availableParallelism()) }, worker));
+  return results;
+}
+
+/** Judge every mutation. The unchanged source comes first: a red test proves nothing. */
+export async function checkMutations(mutations = MUTATIONS, text = readFileSync(source, 'utf8')) {
+  const keyOf = ({ test, pattern }) => JSON.stringify([test, pattern]);
+  const witnesses = [...new Map(mutations.map((mutation) => [keyOf(mutation), mutation])).values()];
+  const baselines = await inParallel(witnesses, (witness) => run(text, witness));
+  const baseline = new Map(witnesses.map((witness, index) => [keyOf(witness), baselines[index]]));
+  return inParallel(mutations, async (mutation) => {
+    const row = { name: mutation.name, test: mutation.test, pattern: mutation.pattern };
+    const before = baseline.get(keyOf(mutation));
+    if (!isBaseline(before)) return { ...row, verdict: VERDICTS.BASELINE_RED, witnesses: [], baseline: before.verdict };
+    const mutated = applyEdits(text, editsOf(mutation));
+    if (mutated === null) return { ...row, verdict: VERDICTS.NOT_APPLIED, witnesses: [] };
+    return { ...row, ...await run(mutated, mutation) };
+  });
+}
+
+async function main() {
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+    process.once(signal, () => {
+      for (const stop of running) stop();
+      process.exit(code);
+    });
   }
-  for (const row of rows) process.stdout.write(`${row.result.padEnd(24)} ${row.name}\n`);
-  const killed = rows.filter((row) => row.result === 'KILLED').length;
+  const rows = await checkMutations();
+  for (const row of rows) {
+    process.stdout.write(`${row.verdict.padEnd(13)} ${row.name}${row.baseline ? ` (unchanged source: ${row.baseline})` : ''}\n`);
+  }
+  const killed = rows.filter((row) => row.verdict === VERDICTS.KILLED).length;
   process.stdout.write(`\n${killed}/${rows.length} mutations killed\n`);
   return killed === rows.length ? 0 : 1;
 }
 
-process.exitCode = main();
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : null;
+if (invokedPath === fileURLToPath(import.meta.url)) process.exitCode = await main();

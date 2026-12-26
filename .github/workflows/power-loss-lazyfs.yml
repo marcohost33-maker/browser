@@ -8,16 +8,14 @@
 #
 # A skip is a failure here (BROWSER_REQUIRE_LAZYFS=1), and the TAP summary must
 # show exactly EXPECTED_TESTS passing tests: a run that silently tested less is
-# red, not green. Advisory until the owner makes it a required check.
+# red, not green. Advisory until the owner makes it a required check (about
+# 2 min per run).
 name: power-loss-lazyfs
 
 on:
+  # Every pull request, without a paths filter: as a required check it must report on
+  # every one, or it stays pending and blocks the merge (check-required-checks.js).
   pull_request:
-    paths:
-      - ".github/workflows/power-loss-lazyfs.yml"
-      - "scripts/build-lazyfs.mjs"
-      - "spike/tuf-offline-metadata/**"
-      - "tests/tuf/**"
   push:
     branches:
       - main
