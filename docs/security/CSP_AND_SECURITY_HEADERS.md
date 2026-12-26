@@ -1,7 +1,7 @@
 # APP-01 CSP and Security-Header Profile — M1
 
 - Status: ENFORCED STATIC FOUNDATION / RUNTIME AND EDGE EVIDENCE OPEN
-- Updated: 2026-07-12
+- Updated: 2026-12-25
 - Scope: `browser`
 - Runtime egress synchronization: the exact-origin allowlist applies to any
   approved network egress target (remote endpoint or a locally hosted app's egress);
@@ -53,7 +53,8 @@ primitives outside the security implementation and CLI.
 
 ## Network boundary
 
-`connect-src` is the browser-side exfiltration backstop. The baseline is
+`connect-src` is the browser-side backstop for requests; `Connection-Allowlist`
+repeats the same endpoints for every other connection (see below). The baseline is
 `'self'` only. A deployment may append only canonical origins from a reviewed
 set.
 
@@ -115,6 +116,7 @@ scrutiny because they can persist beyond a page load and mediate later requests.
 | `Content-Security-Policy` | Generated from `directives` only; exact M1 contract |
 | `Strict-Transport-Security` | Exactly `max-age=63072000; includeSubDomains`; `preload` forbidden |
 | `Integrity-Policy` | Exactly `blocked-destinations=(script style)`; report-only twin forbidden |
+| `Connection-Allowlist` | Exactly `(response-origin)` plus the approved endpoints of `connect-src`; report-only twin forbidden |
 | `X-Content-Type-Options` | Exactly `nosniff` |
 | `Referrer-Policy` | Exactly `no-referrer` |
 | `Permissions-Policy` | Exact reviewed feature set, canonical order, each value `()` |
@@ -223,6 +225,35 @@ must record where it is actually in force — the same caveat as `trusted-types`
 
 Rationale and rejected alternatives: ADR-010.
 
+## Every other connection (Connection-Allowlist)
+
+CSP governs requests. A page in which an attacker runs script can also navigate, open
+a window, preconnect or start WebRTC, and the served CSP stops none of these. Even a frame
+or a form post that it refuses has its name looked up (measured, see the threat model). `Connection-Allowlist` names the endpoints a
+document may connect to, whatever causes the connection.
+
+The baseline value is `(response-origin)`. A deployment that approves an endpoint adds
+it in both places, `connect-src` and here; the contract derives this header from
+`connect-src` and refuses any difference:
+
+```text
+connect-src 'self' https://mcp.example.com
+Connection-Allowlist: (response-origin "https://mcp.example.com")
+```
+
+The page's workers, and frames and windows without a response of their own, inherit the
+restriction (measured: 44 channels, none leaves, no foreign name is asked for).
+
+The parameters `webrtc` and `redirects` are left out because they block by default.
+Same-origin redirects are therefore refused as well. An empty value enforces nothing
+in Chromium and is refused by the validators.
+
+**Support caveat.** Chrome and Chromium from version 152; Firefox and Safari ignore
+the header. It is defence in depth on top of `connect-src`, not a replacement for it,
+and the ADR-004 browser matrix must record where it is in force.
+
+Rationale, measurement and rejected alternatives: ADR-011.
+
 ## Permissions-Policy limitation
 
 The header disables a curated set of powerful features, including capture,
@@ -308,11 +339,13 @@ documentation tools are exact-version/configuration checked. GitHub jobs use the
 The security evidence artifact now retains for 90 days:
 
 - the machine-readable npm audit snapshot;
+- the test evidence: every planned file, its counts and every skip with its reason;
 - the SPDX SBOM;
 - a manifest binding source SHA and tested merge SHA;
 - Node, npm and registry identity;
 - runner OS, architecture, image metadata, kernel and Git version;
-- hashes of `.npmrc`, `package.json`, `package-lock.json`, audit output and SBOM.
+- hashes of `.npmrc`, `package.json`, `package-lock.json`, audit output, test evidence
+  and SBOM.
 
 This is strong traceability, not a claim of bit-for-bit reproducibility. GitHub's
 hosted runner image, the live advisory database and timestamped SBOM/evidence

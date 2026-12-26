@@ -1,0 +1,12 @@
+{
+  "schema": "browser-ci/required-checks/v1",
+  "branch": "main",
+  "recorded": "2026-12-25",
+  "source": "ruleset protect-main (18897165), read with: gh api repos/marcohost33-maker/browser/rules/branches/main",
+  "contexts": [
+    "hardened policy gate + security tests",
+    "markdown-lint (markdownlint-cli2)",
+    "link-check (markdown-link-check)",
+    "zizmor workflow audit"
+  ]
+}

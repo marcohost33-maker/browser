@@ -21,6 +21,26 @@
         ".github/workflows/docs-ci.yml",
         ".github/workflows/docs-external-links.yml"
       ]
+    },
+    {
+      "name": "actionlint",
+      "version": "1.7.12",
+      "repository": "https://github.com/rhysd/actionlint",
+      "release_tag": "v1.7.12",
+      "source_commit": "914e7df21a07ef503a81201c76d2b11c789d3fca",
+      "asset": {
+        "name": "actionlint_1.7.12_linux_amd64.tar.gz",
+        "size": 2353908,
+        "sha256": "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+      },
+      "go_mod": {
+        "url": "https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/go.mod",
+        "sha256": "858b82eb613822def66e73aefca4c97189cfea3a25706854be03b6737c818818",
+        "toolchain": "1.26.1"
+      },
+      "workflows": [
+        ".github/workflows/zizmor.yml"
+      ]
     }
   ],
   "advisory_policy": "report",

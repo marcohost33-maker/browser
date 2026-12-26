@@ -1,0 +1,41 @@
+{
+  "suite": {
+    "repository": "https://github.com/theupdateframework/tuf-conformance",
+    "commit": "aaf31821bdf5f2e42f82c995275ebd31240bcf51",
+    "version": "2.5.0",
+    "tests_run": 82
+  },
+  "profile": { "spec_version": "1.0.35" },
+  "not_in_profile": [
+    {
+      "reason": "The profile accepts Ed25519 keys only.",
+      "tests": ["test_keytype_and_scheme[rsa*", "test_keytype_and_scheme[ecdsa*", "test_rsa_*", "test_ecdsa_*", "test_mldsa_*", "test_static_repository[*"]
+    },
+    {
+      "reason": "The profile has no delegations: a snapshot may name targets.json only.",
+      "tests": ["test_graph_traversal*", "test_targetfile_search*", "test_unusual_role_name*", "test_*delegat*", "test_targets_role_removal", "test_targets_fast_forward_recovery"]
+    }
+  ],
+  "differs": [
+    {
+      "reason": "Deliberate: a timestamp or snapshot is stored only together with the files it leads to (TUF 5.4.5 and 5.5.7 store each at once). The refresh itself is refused as expected. Reasons: refreshClient in client/client-core.mjs.",
+      "tests": {
+        "test_unsigned_metadata[snapshot]": "assert client.trusted_roles() == trusted",
+        "test_unsigned_metadata[targets]": "assert client.trusted_roles() == trusted",
+        "test_url_and_metadata_version_mismatch[snapshot]": "assert client.trusted_roles() == trusted",
+        "test_url_and_metadata_version_mismatch[targets]": "assert client.trusted_roles() == trusted",
+        "test_targets_hash_mismatch": "assert client.version(Snapshot.type) == 3",
+        "test_snapshot_hash_mismatch": "assert client.version(Timestamp.type) == 3",
+        "test_snapshot_404": "assert client.trusted_roles() == [ (Root.type, 1), (Snapshot.type, 1), (Targets.type, 1), (Timestamp.type, 2), ]",
+        "test_targets_404": "assert client.trusted_roles() == [ (Root.type, 1), (Snapshot.type, 2), (Targets.type, 1), (Timestamp.type, 2), ]",
+        "test_snapshot_expired": "assert client.trusted_roles() == [ (Root.type, 1), (Snapshot.type, 1), (Targets.type, 1), (Timestamp.type, 2), ]",
+        "test_targets_expired": "assert client.trusted_roles() == [ (Root.type, 1), (Snapshot.type, 2), (Targets.type, 1), (Timestamp.type, 2), ]",
+        "test_expired_local_snapshot_targets_rollback": "assert client.version(Timestamp.type) == 3"
+      }
+    },
+    {
+      "reason": "Profile: every descriptor carries a SHA-256 value; this target has SHA-512 only.",
+      "tests": { "test_download_with_hash_algorithms[hashes1]": "assert client.download_target(init_data, target_path) == 0" }
+    }
+  ]
+}

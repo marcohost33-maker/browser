@@ -78,6 +78,9 @@ async function main() {
   const servedHeaders = { ...realHeaders };
   if (MODE === 'unprotected') {
     delete servedHeaders['Content-Security-Policy']; // the discrimination cut
+    // From Electron 44 (Chromium 152) this header alone stops the request too
+    // (ADR-011); leaving it in would make the discrimination run fail.
+    delete servedHeaders['Connection-Allowlist'];
   }
 
   protocol.handle('e2eprobe', (request) => {

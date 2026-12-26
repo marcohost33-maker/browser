@@ -34,6 +34,7 @@ before(() => {
   baselinePath = join(tempDir, 'baseline.json');
   const baseline = structuredClone(loadBaseline());
   baseline.directives['connect-src'] = ["'self'", ORIGIN];
+  baseline.additional_headers['Connection-Allowlist'] = `(response-origin "${ORIGIN}")`;
   writeFileSync(baselinePath, `${JSON.stringify(baseline, null, 2)}\n`, 'utf8');
 });
 

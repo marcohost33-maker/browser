@@ -1,7 +1,7 @@
 # `browser` — Master Roadmap v3
 
 - Status: ACTIVE / evidence-gated
-- Updated: 2026-07-28
+- Updated: 2026-12-26
 - Repository: `marcohost33-maker/browser`
 - Product: standalone native offline web-application runtime
 - Delivery: T1 owner-controlled → T2 curated third-party → T3 arbitrary foreign content
@@ -28,21 +28,29 @@ No lower state may be described as a higher one.
 
 ### Implemented foundation
 
-- static CSP, security-header and origin enforcement;
+- static CSP, security-header, `Connection-Allowlist` and origin enforcement, measured in
+  the real browser over 44 egress channels;
 - negative regression tests and real served-header readback;
 - deterministic npm and workflow policy;
 - SBOM/evidence and protected-main foundations;
 - CWAP-Strict-JSON v0.1.2 canonical-manifest core;
-- local CI-parity and ADR-governance gates.
+- local CI-parity and ADR-governance gates, a contract for the checks `main` requires.
+
+### Spikes with evidence, not wired to a product
+
+- activation store: atomic activation and recovery (WS-2);
+- TUF verifier and stateful client, compared with python-tuf (WS-3);
+- Electron harness on Windows and Linux (WS-4);
+- outer Linux box without a network (WS-5).
 
 ### Not implemented
 
 - package container/verifier and strict signature path;
-- installer, atomic activation and recovery;
-- TUF client/repository and offline update bundles;
+- installer;
+- TUF repository, delegations and offline update bundles;
 - publisher/capability governance;
 - native runtime host and per-app isolation;
-- T3 outer sandbox/null-egress evidence;
+- an independently reviewed T3 boundary;
 - production privacy, accessibility and operations.
 
 ## 3. Binding decision map
@@ -138,6 +146,13 @@ Deliverables:
 - rollback/freeze/mix-and-match/threshold/key-loss/revocation corpus;
 - atomic metadata and package state transition.
 
+State 2026-12-26: verifier and client exist as a
+[spike](../spike/tuf-offline-metadata/README.md) for top-level roles and agree with
+python-tuf in single decisions and over whole refreshes, except for two documented cases. The
+official TUF suite runs in the project profile. Open: delegations,
+offline bundle format, key-loss drill, the coupling with the package state (#61), a review
+by someone else.
+
 Gate G3: zero rollback, freeze, mix-and-match, wrong-target, namespace crossover or
 unauthorized capability expansion.
 
@@ -154,6 +169,11 @@ Deliverables:
 - default-deny permission, navigation, popup, download and external protocol policy;
 - browser E2E compatibility and resource measurements.
 
+State 2026-12-25: the Electron harness passes with every control exercised on Windows, and on
+Linux inside the box of WS-5 (`runtime-eval-ci`). State 2026-12-26: patch policy and CEF
+criteria are proposed in ADR-006, with a weekly measurement. Open: macOS, the owner's limits
+for the patch policy, persistence per package.
+
 Gate G4-T2: curated signed package runs with bounded persistence and no native bridge.
 
 ### WS-5 — T3 outer isolation
@@ -166,6 +186,13 @@ Deliverables:
 - read-only content-addressed package mount;
 - independent process-tree, socket, DNS and persistence observation;
 - hostile corpus and evidence envelope.
+
+State 2026-12-25: a first experiment with namespaces, limits, package mount and observation
+from outside runs in `security-ci`
+([`spike/outer-sandbox`](../spike/outer-sandbox/README.md)). Open: independent review, a
+virtual machine as the stronger variant, a window, a signed evidence envelope, and what a
+taken-over browser reaches with sockets of its own. The choice is
+[prepared](research/2026-12-25_t3-boundary-options.md), not made.
 
 Gate G5-T3: no external flow, DNS lookup, host loopback access, ungated child process
 or persistence artifact; independent review required. Chromium/Electron sandboxing

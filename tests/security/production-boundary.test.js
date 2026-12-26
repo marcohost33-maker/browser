@@ -399,3 +399,54 @@ test('the two globally reachable /32s inside 192.0.0.0/24 stay accepted', () => 
     );
   }
 });
+
+test('Connection-Allowlist is required and names exactly the endpoints of connect-src (ADR-011)', () => {
+  assert.equal(buildHardenedHeaderMap(REAL)['Connection-Allowlist'], '(response-origin)');
+
+  const without = clone(REAL);
+  delete without.additional_headers['Connection-Allowlist'];
+  assert.throws(() => buildHardenedHeaderMap(without), CspValidationError);
+
+  const origin = 'https://mcp.example.com';
+  const options = { approvedEndpoints: [origin] };
+  const withLists = (connectSrc, allowlist) => {
+    const baseline = mutatedHeader('Connection-Allowlist', allowlist);
+    baseline.directives['connect-src'] = connectSrc;
+    return baseline;
+  };
+  assert.deepEqual(
+    validateHardenedBaseline(withLists(["'self'", origin], `(response-origin "${origin}")`), options),
+    [],
+  );
+  for (const [name, baseline] of [
+    ['approved in CSP, still blocked', withLists(["'self'", origin], '(response-origin)')],
+    ['open here, blocked by CSP', withLists(["'self'"], `(response-origin "${origin}")`)],
+    ['another endpoint', withLists(["'self'", origin], '(response-origin "https://evil.example")')],
+    ['own origin missing', withLists(["'self'", origin], `("${origin}")`)],
+    ['loosened', withLists(["'self'", origin], `(response-origin "${origin}");webrtc=allow`)],
+  ]) {
+    assert.ok(
+      validateSecurityHeaderValues(baseline).some((error) => /^connection-allowlist must equal/.test(error)),
+      name,
+    );
+    assert.throws(() => buildHardenedHeaderMap(baseline, options), CspValidationError, name);
+  }
+});
+
+test("connect-src 'none' is refused by the profile alone, not by a Connection-Allowlist nobody could write", () => {
+  const baseline = clone(REAL);
+  baseline.directives['connect-src'] = ["'none'"];
+  const errors = validateHardenedBaseline(baseline);
+  assert.ok(errors.length > 0 && errors.every((error) => /^M1 connect-src must/.test(error)), JSON.stringify(errors));
+});
+
+test('Connection-Allowlist-Report-Only cannot be smuggled onto the served response', () => {
+  assert.ok(
+    validateSecurityHeaderValues(mutatedHeader('Connection-Allowlist-Report-Only', '(response-origin)')).length >= 1,
+  );
+  const served = {
+    ...buildHardenedHeaderMap(REAL),
+    'Connection-Allowlist-Report-Only': '(response-origin)',
+  };
+  assert.ok(validateServedHeaderMap(served, REAL).some((error) => /forbidden M1 header/.test(error)));
+});

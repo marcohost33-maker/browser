@@ -1,0 +1,677 @@
+{
+  "schema": "browser-tests/expected-skips/v1",
+  "skips": [
+    {
+      "file": "tests/activation/activation-store.test.js",
+      "test": "a streamed resource survives collection of its version because the handle pins the bytes",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/activation-store.test.js",
+      "test": "a store root owned by another account is refused",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/activation-store.test.js",
+      "test": "the node adapter never follows links and bounds reads",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/crash-matrix.test.js",
+      "test": "full matrix reproduces the committed report byte for byte",
+      "runs_when": "ACTIVATION_MATRIX_FULL=1 (about 40 s)",
+      "ci": "skipped",
+      "covered_by": "activation-store-ci sets it on Linux whenever the store or its tests change"
+    },
+    {
+      "file": "tests/activation/trust-boundary.test.js",
+      "test": "a store root writable by group or others is refused",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/trust-boundary.test.js",
+      "test": "a directory above the store root that others can rename entries in is refused",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/trust-boundary.test.js",
+      "test": "nothing is created below an insecure directory",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/trust-boundary.test.js",
+      "test": "an ancestor owned by another account is refused, one owned by the superuser is not",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/trust-boundary.test.js",
+      "test": "ancestors are checked from the file-system root down, and a vanished one is refused",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/trust-boundary.test.js",
+      "test": "a link among the ancestors is resolved once; the store then uses the canonical path",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/trust-boundary.test.js",
+      "test": "a POSIX adapter without realpath is refused; only the crash-matrix model skips the ancestors",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/trust-boundary.test.js",
+      "test": "the root rule is judged on the canonical path, not on the requested one",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/trust-boundary.test.js",
+      "test": "a root that appears between the check and mkdir is judged by what is there afterwards",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/trust-boundary.test.js",
+      "test": "entries inside the store follow the same rule as the root",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/activation/trust-boundary.test.js",
+      "test": "initialisation refuses an adopted layout directory that others can write",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "the browser is one that implements Connection-Allowlist, and the list of channels is complete",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "control: without a policy every channel reaches the foreign endpoint",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "CSP alone refuses the request channels, but not navigation, download, preconnect and WebRTC",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "Connection-Allowlist alone leaves no channel open, in workers and in documents without headers of their own as well",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "the served headers leave no channel open, not even a bare connection",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "the served headers keep the browser from asking for a foreign name, which CSP alone does not",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "test": "the served headers still let the page reach its own origin and an approved endpoint, and no other",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome 152 or later",
+      "ci": "runs",
+      "covered_by": "security-ci sets BROWSER_BIN to the Chrome of the runner image"
+    },
+    {
+      "file": "tests/e2e/exfil-connect-src.e2e.test.js",
+      "test": "ASI02 exfil E2E: real Chromium blocks a fetch to a non-allowlisted origin via the served connect-src",
+      "runs_when": "ELECTRON_BIN is set, or the Electron binary of spike/runtime-eval/harness/electron is installed",
+      "ci": "skipped",
+      "covered_by": "runtime-eval-ci runs this file with --no-skips whenever the box, the runtime harness, the headers or tests/e2e change"
+    },
+    {
+      "file": "tests/e2e/exfil-connect-src.e2e.test.js",
+      "test": "discrimination proof: stripping the Content-Security-Policy header lets the same exfil through",
+      "runs_when": "ELECTRON_BIN is set, or the Electron binary of spike/runtime-eval/harness/electron is installed",
+      "ci": "skipped",
+      "covered_by": "runtime-eval-ci runs this file with --no-skips whenever the box, the runtime harness, the headers or tests/e2e change"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
+      "test": "control: in the same box with the network of the host the channels reach the foreign endpoint",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome, on Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
+      "test": "no channel leaves the box, although the browser tries",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome, on Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
+      "test": "a name is looked up in the box and nowhere else",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome, on Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
+      "test": "the box holds while the browser runs, and the sandbox of the browser is on as well",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome, on Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
+      "test": "a package runs from the bytes the activation store verified, and cannot change them",
+      "runs_when": "BROWSER_BIN names Chromium or Chrome, on Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-electron.e2e.test.js",
+      "test": "control: in the box with the network of the host the channels get out",
+      "runs_when": "ELECTRON_BIN names an unpacked Electron release below /opt, on Linux with bubblewrap and user namespaces",
+      "ci": "skipped",
+      "covered_by": "runtime-eval-ci runs this file with --no-skips whenever the box, the runtime harness, the headers or tests/e2e change"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-electron.e2e.test.js",
+      "test": "without the network of the host nothing gets out, although Electron tries",
+      "runs_when": "ELECTRON_BIN names an unpacked Electron release below /opt, on Linux with bubblewrap and user namespaces",
+      "ci": "skipped",
+      "covered_by": "runtime-eval-ci runs this file with --no-skips whenever the box, the runtime harness, the headers or tests/e2e change"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-electron.e2e.test.js",
+      "test": "the served headers alone close every channel under the scheme of an application",
+      "runs_when": "ELECTRON_BIN names an unpacked Electron release below /opt, on Linux with bubblewrap and user namespaces",
+      "ci": "skipped",
+      "covered_by": "runtime-eval-ci runs this file with --no-skips whenever the box, the runtime harness, the headers or tests/e2e change"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-electron.e2e.test.js",
+      "test": "the box holds while Electron runs, and the sandbox of Chromium is on as well",
+      "runs_when": "ELECTRON_BIN names an unpacked Electron release below /opt, on Linux with bubblewrap and user namespaces",
+      "ci": "skipped",
+      "covered_by": "runtime-eval-ci runs this file with --no-skips whenever the box, the runtime harness, the headers or tests/e2e change"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-electron.e2e.test.js",
+      "test": "the runtime harness of ADR-006 passes in the box, with every control exercised",
+      "runs_when": "ELECTRON_BIN names an unpacked Electron release below /opt, on Linux with bubblewrap and user namespaces",
+      "ci": "skipped",
+      "covered_by": "runtime-eval-ci runs this file with --no-skips whenever the box, the runtime harness, the headers or tests/e2e change"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "nothing the program writes outlives the box, and it holds no descriptor of the host",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the program sees no environment, process or session of the host",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "scratch space, open files and time end where the limits say",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the system call filter refuses other address families and io_uring",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a detached process ends with the program, and everything with stop()",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "what the supervisor was started with does not get into the box",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a supervisor without descriptors left still ends a box in time, and survives a start that fails",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the time limit keeps trying until the supervisor can see that nothing is left",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box without the filter ends as soon as this is seen",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the box is confirmed, filter included, as soon as it is open",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the box ends with its supervisor",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the program never starts when the supervisor dies before it has confirmed the box",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box without --unshare-net is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box without --unshare-pid is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box without --ro-bind is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a bubblewrap that reports nothing is given up, and does not start the program later",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "stop() ends everything even if the box does not hang on its parent",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "memory ends at its limit, and the whole box with it",
+      "runs_when": "Linux with bubblewrap and user namespaces, and systemd with cgroup v2",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the number of processes ends at its limit, inside the box",
+      "runs_when": "Linux with bubblewrap and user namespaces, and systemd with cgroup v2",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the keyring of the supervisor and mounts of its own stay out of reach",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "the program cannot bring core dumps back",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a process that ends while it is being read is left out, a running one that cannot be read is an error",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a later process with the same number, or one that nobody collected, is not running",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box with one folder more is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box with more scratch space is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box with another limit for files is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox.e2e.test.js",
+      "test": "a box with other bytes in the package is refused before the program starts",
+      "runs_when": "Linux with bubblewrap and user namespaces",
+      "ci": "runs",
+      "covered_by": "security-ci prepares the machine (step \"prepare the machine for the outer sandbox\")"
+    },
+    {
+      "file": "tests/e2e/prompt-injection-not-executed.e2e.test.js",
+      "test": "ASI01 prompt-injection E2E: malicious MCP tool-result content must not execute as instruction",
+      "runs_when": "never: placeholder until an MCP client and a result renderer exist (issue #11)",
+      "ci": "skipped",
+      "covered_by": "nothing: there is no such code yet; the precondition test in the same file fails as soon as src/ handles tool results"
+    },
+    {
+      "file": "tests/governance/lychee-fragments.test.js",
+      "test": "the real lychee binary passes all fragment controls",
+      "runs_when": "LYCHEE_BIN names the pinned lychee binary",
+      "ci": "skipped",
+      "covered_by": "docs-ci link-check runs the same controls (scripts/check-lychee-fragments.mjs) with the pinned binary on every pull request"
+    },
+    {
+      "file": "tests/governance/markdownlint-runner.test.js",
+      "test": "a symlinked Markdown file fails discovery instead of being skipped",
+      "runs_when": "the account may create file symlinks: not on Windows without that privilege",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/governance/markdownlint-runner.test.js",
+      "test": "a FIFO named *.md fails discovery instead of being skipped",
+      "runs_when": "not on Windows: it has no FIFOs in the file system",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/spike/electron-release.test.js",
+      "test": "every start of a launcher is counted, nothing else is changed",
+      "runs_when": "not on Windows: the launchers are shell scripts; Windows has a test of its own next to it",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-download-kill.test.js",
+      "test": "process kill before every download step leaves old or new target under its own metadata (scenario 1)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-download-kill.test.js",
+      "test": "process kill before every download step leaves old or new target under its own metadata (scenario 2)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-download-kill.test.js",
+      "test": "every power-loss state of the target directory holds the old or the new target, and a returned download is durable",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-power-loss.test.js",
+      "test": "every power-loss state of a refresh is old, new or refused, and a returned refresh is durable (scenario 1)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-power-loss.test.js",
+      "test": "every power-loss state of a refresh is old, new or refused, and a returned refresh is durable (scenario 2)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-power-loss.test.js",
+      "test": "every power-loss state of a refresh is old, new or refused, and a returned refresh is durable (scenario 3)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-process-kill.test.js",
+      "test": "process kill before every refresh step leaves old, new or refused state (BR64-04, scenario 1)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-process-kill.test.js",
+      "test": "process kill before every refresh step leaves old, new or refused state (BR64-04, scenario 2)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-process-kill.test.js",
+      "test": "process kill before every refresh step leaves old, new or refused state (BR64-04, scenario 3)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-process-kill.test.js",
+      "test": "a second kill during the recovery still leaves old, new or refused state (double crash)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-process-kill.test.js",
+      "test": "a kill during the bootstrap leaves no root or the exact root, and init or refresh completes it",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-read-once.test.js",
+      "test": "a link put in place after the check is refused, not followed",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-read-once.test.js",
+      "test": "a FIFO put in place after the check neither blocks nor is read",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-read-once.test.js",
+      "test": "rights opened up after the check are refused on the descriptor",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-read-once.test.js",
+      "test": "a hard link is the same object and is not treated as a swap",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-read-once.test.js",
+      "test": "an atomic replacement during the read is refused",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-read-retry.test.js",
+      "test": "a whole concurrent refresh during the read is refused once, then read fresh",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-read-retry.test.js",
+      "test": "an insecure object is refused on the first attempt, never retried",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-read-retry.test.js",
+      "test": "a retry re-checks a directory that was replaced in between",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-stale-temps.test.js",
+      "test": "a link or directory with a temp name is not removed or followed",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-target-cache.test.js",
+      "test": "the target sweep never follows a link, never removes a directory, and tolerates a missing directory",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-target-cache.test.js",
+      "test": "a link at the output path is never a cache hit; the target replaces the link, not what it points to",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-target-cache.test.js",
+      "test": "a FIFO at the output path does not block the download",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-target-cache.test.js",
+      "test": "a huge file at the output path is not read into memory to learn it is not the target",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-trust-boundary.test.js",
+      "test": "trusted state or an ancestor owned by another account is refused end to end",
+      "runs_when": "the suite runs as superuser, who can create files of another account",
+      "ci": "skipped",
+      "covered_by": "security-ci runs this file a second time as superuser, with --no-skips"
+    },
+    {
+      "file": "tests/tuf/tuf-client-trust-boundary.test.js",
+      "test": "the client creates private trusted state even under a group-writable umask",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-trust-boundary.test.js",
+      "test": "another account cannot plant or reach trusted state (INSECURE_LOCAL_STATE)",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-trust-boundary.test.js",
+      "test": "a directory above the trusted state that others can rename in is refused; IO uses the canonical path",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-trust-boundary.test.js",
+      "test": "the metadata directory is judged on the canonical path that IO uses, not through the requested one",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-trust-boundary.test.js",
+      "test": "init checks the location again once mkdir -p has run: nothing is written into a planted directory",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    }
+  ]
+}

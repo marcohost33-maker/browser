@@ -146,9 +146,10 @@ All numbers below are reproduced by the committed, source-bound report
 
 ### Crash matrix
 
-Eight scenarios (create store, first install, update, update with collection,
+Ten scenarios (create store, first install, update, update with collection,
 rollback, activation of a version staged by another process, activation of a version
-whose staging never synced its directories, metadata-only bind) are interrupted
+whose staging never synced its directories, metadata-only bind, and collection and
+recovery after a predecessor that died right behind its commit rename) are interrupted
 before each of their mutating filesystem calls. Every interrupted machine is observed
 through these models, then recovered by a new process:
 
@@ -169,26 +170,26 @@ checks consistency only and claims no durability there.
 
 | Variant / model | Crash cases | Distinct states | Consistent |
 |---|---:|---:|---:|
-| directory-sync / process-crash | 312 | 312 | 312 |
-| directory-sync / posix-strict | 12,168 | 1,703 | 12,168 |
-| directory-sync / ordered-prefix | 1,770 | 189 | 1,770 |
-| directory-sync / recovery-crash | 5,048 | 5,048 | 5,048 |
-| directory-sync / post-recovery power loss, posix-strict | 12,556 | 1,511 | 12,556 |
-| directory-sync / post-recovery power loss, ordered-prefix | 1,509 | 148 | 1,509 |
-| no-directory-sync / process-crash | 312 | 312 | 312 |
-| no-directory-sync / ordered-prefix | 836 | 170 | 836 |
-| no-directory-sync / recovery-crash | 5,048 | 5,048 | 5,048 |
-| no-directory-sync / post-recovery power loss, ordered-prefix | 1,509 | 148 | 1,509 |
-| no-barrier / process-crash | 312 | 312 | 312 |
-| no-barrier / ordered-prefix | 4,547 | 189 | 4,547 |
-| no-barrier / recovery-crash | 5,048 | 5,048 | 5,048 |
-| no-barrier / post-recovery power loss, ordered-prefix | 7,103 | 810 | 7,103 |
-| **Total** | **58,078** | | **58,078 (100 %)** |
+| directory-sync / process-crash | 347 | 347 | 347 |
+| directory-sync / posix-strict | 14,220 | 2,044 | 14,220 |
+| directory-sync / ordered-prefix | 1,911 | 217 | 1,911 |
+| directory-sync / recovery-crash | 5,642 | 5,642 | 5,642 |
+| directory-sync / post-recovery power loss, posix-strict | 14,578 | 1,707 | 14,578 |
+| directory-sync / post-recovery power loss, ordered-prefix | 1,714 | 162 | 1,714 |
+| no-directory-sync / process-crash | 347 | 347 | 347 |
+| no-directory-sync / ordered-prefix | 938 | 196 | 938 |
+| no-directory-sync / recovery-crash | 5,642 | 5,642 | 5,642 |
+| no-directory-sync / post-recovery power loss, ordered-prefix | 1,714 | 162 | 1,714 |
+| no-barrier / process-crash | 347 | 347 | 347 |
+| no-barrier / ordered-prefix | 5,636 | 263 | 5,636 |
+| no-barrier / recovery-crash | 5,642 | 5,642 | 5,642 |
+| no-barrier / post-recovery power loss, ordered-prefix | 8,510 | 952 | 8,510 |
+| **Total** | **67,188** | | **67,188 (100 %)** |
 
 Durability: in every variant with a barrier, **0** states lost a commit that was
 durable before the crash — including the state of every operation that returned,
 which the matrix now requires to be durable independently of what the trace shows.
-Additionally, **312/312** process crashes across all eight scenarios on the real
+Additionally, **347/347** process crashes across all ten scenarios on the real
 Linux filesystem (ext4, Node adapter) recovered consistently; that run is
 host-dependent and therefore printed by `--real-fs`, not committed. The
 `activation-store-ci` workflow repeats it on Windows and macOS.
@@ -218,8 +219,19 @@ object-directory barriers was measured the same way: with that control removed, 
 
 ### Mutation testing
 
-[`harness/mutation-check.mjs`](harness/mutation-check.mjs) reverts 28 controls
-one at a time; every mutation makes at least one focused test fail (36/36 killed):
+[`harness/mutation-check.mjs`](harness/mutation-check.mjs) breaks the controls one at
+a time, in temporary copies, never in the checkout. A mutant counts as killed only
+if a test it names fails on an assertion, after the same tests were green on the
+unchanged copy. A crash, a timeout, a copy that does not load, a stale pattern and a
+test that did not run are reported under their own names and fail the check
+([`scripts/lib/mutation-verdict.js`](../../scripts/lib/mutation-verdict.js)).
+
+41/41 killed. Five of them do not remove a barrier but move it to the wrong side of
+the step it protects: the commit record synced only after its rename, the commit
+published before the object directories are synced, objects collected before the
+commit, and deletion, by an explicit collection and by recovery, before the visible
+commit is durable. The last two survived at first, which is why the matrix has the
+two scenarios with an interrupted predecessor. The other 36 remove a control:
 last-good root removed from collection, object-directory fsync, file fsync,
 compare-and-swap, idempotent no-op, forbidden-key check, directory-name collisions,
 live-lock protection, "no collection with an invalid root", commit-directory fsync,
@@ -400,8 +412,8 @@ PostgreSQL `durable_rename()` source on 2026-09-29:
   `syncDir: false`, `syncFile: true`, `hasONoFollow: false`, hard links created and
   refused when present, exclusive create refuses an existing name, rename and
   unlink of a `0444` object succeed; the store reports `file-fsync-only` there and
-  312/312 real-filesystem process crashes recovered on NTFS. `macos-15` (APFS):
-  every probe true, 312/312.
+  312/312 real-filesystem process crashes (the eight scenarios of that day) recovered
+  on NTFS. `macos-15` (APFS): every probe true, 312/312.
 
 Internal records use canonical JSON with UTF-16 code-unit key order, matching the CWAP
 rule in ADR-007a section 2. All record keys are ASCII, so the Unicode code-point order

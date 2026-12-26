@@ -1,6 +1,6 @@
 # `browser` — Implementation Status
 
-- Updated: 2026-12-02
+- Updated: 2026-12-25
 - Repository: `marcohost33-maker/browser`
 - Product: standalone native, offline-capable web-application runtime
 - Delivery: T1 owner-controlled → T2 curated third-party → T3 arbitrary foreign content
@@ -31,7 +31,7 @@ capability approval, secure updates, safe extraction or runtime isolation.
 | Package format | OPEN | no `.swbn`, NAR, ZIP or other container selected |
 | Secure update | OPEN | TUF-style evaluation specified in ADR-009; no updater implemented |
 | Runtime | OPEN | Electron is the pragmatic compatibility/harness baseline; no production runtime selected |
-| T3 boundary | OPEN / FAIL-CLOSED | outer OS/container/VM isolation and null-egress evidence required |
+| T3 boundary | OPEN / FAIL-CLOSED | first namespace experiment measured (`spike/outer-sandbox`); independent review and the choice between namespaces and a virtual machine are open |
 | Publisher/capability governance | OPEN | issue #25 |
 | Product evidence | OPEN | issue #14 |
 
@@ -47,7 +47,26 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - strict HSTS, referrer, permissions, MIME, opener, embedder, resource and framing policies;
 - final-response protected-header readback;
 - negative regression tests for injection, casing, duplicates, downgrade and mutation;
+- egress measured in a real Chrome on every pull request: 44 channels, each with a
+  listener of its own; none leaves under the served headers, and no foreign name is looked
+  up (Chrome 152 or later, ADR-011 accepted; other browsers ignore that header);
 - source-level prevention of application use of raw security primitives.
+
+### Outer Linux box (spike, no T3 claim)
+
+- an unmodified Chrome runs headless in namespaces of its own, built by an ordinary
+  account, with its own sandbox still on;
+- 40 channels of a page without any policy reach their endpoint when the same box has the
+  network of the host, none without it;
+- memory, process, CPU, file, scratch and time limits; nothing outlives the box;
+- the supervisor reads the state from the kernel and starts the program only if it matches;
+- package bytes come from the activation store and cannot be changed in the box;
+- the check from outside compares exact lists: mounts and their flags, sizes, limits,
+  accounts, devices, descriptors and package bytes;
+- a cold review found eight defects, two of them serious; all are fixed, each with a test;
+- Electron 45.8.2 runs in the box without a display and passes the ADR-006 harness with
+  every control exercised (`runtime-eval-ci`, first Linux result); the same harness passes
+  on Windows Server 2025, without a box.
 
 ### Supply-chain and evidence foundation
 
@@ -57,6 +76,16 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - SPDX SBOM and evidence-manifest workflows;
 - SHA-pinned, least-privilege GitHub Actions;
 - local CI-parity verification for required offline checks;
+- test completeness: `npm test` compares the run with the test files git knows and with
+  a list of allowed skips, because `node --test` exits 0 for an empty file, an early
+  exit or a file name it does not match; it runs on Linux (required) and on Windows
+  (advisory);
+- required-check contract (`.github/required-checks.json`): each name `main` requires is
+  reported by exactly one job that always runs and can fail; every job has a time limit
+  and every pipe `pipefail`;
+- `actionlint` next to `zizmor` in the required workflow audit;
+- weekly advisory check whether the pinned Electron is behind its engine
+  (`engine-patch-latency`);
 - protected-main and independent-review foundation gates completed for the prior
   static-security promotion.
 
@@ -72,6 +101,8 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - dependency-free Node.js verifier for a self-contained TUF v1.0.35 offline bundle;
 - top-level root, timestamp, snapshot and targets threshold verification;
 - old/new root dual-threshold rotation and correct timestamp/snapshot fast-forward reset;
+- every verified root is stored at once (TUF 5.3.8), so a refresh that fails later cannot
+  give revoked keys back their trust (2026-12-26; before that it could);
 - targets rollback floor kept across root changes, but reset together with
   timestamp/snapshot on their key rotation (TUF 5.3.11, fast-forward recovery;
   #57 supersedes the earlier #33 preservation invariant); the reset also survives a
@@ -123,22 +154,24 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - stateful rollback differentially against python-tuf 7.0.1 (2026-11-16): snapshot
   rollback (5.4.3.2), targets rollback (5.5.5) and a replayed or skipped root
   version (5.3.5) join the timestamp case, each against a common trusted state and
-  with an accept control; 23 corpus cases, 21 conformance, 0 disagreements. A
+  with an accept control; 24 corpus cases, 22 conformance, 0 disagreements. A
   rejection must now carry the exception class the case is about, after the first
-  run agreed on "reject" for an API-misuse error of the oracle script. Fast-forward
-  recovery (5.3.11) is not covered differentially;
+  run agreed on "reject" for an API-misuse error of the oracle script;
+- whole refreshes in a row against the `Updater` of python-tuf 7.0.1 (2026-12-26): 18
+  scenarios, 44 refreshes, among them fast-forward recovery (5.3.11) and what a client
+  keeps when a refresh fails; two documented differences;
+- the official TUF conformance suite in the project profile (2026-12-26): 82 of 128 tests
+  apply, 70 pass, 12 differ for a documented reason;
 - bounded fresh re-read after a concurrent change (BR64-02, at most three full
   attempts, boundary rules re-run each time, insecure state never retried) and an
   offline start check `verifyTrustedStateOffline()`;
-- 157 deterministic TUF tests (verifier, strict JSON, client, differential gates,
+- 184 deterministic TUF tests (whole refreshes, verifier, strict JSON, client, differential gates,
   trust boundary, read-once, re-read, stale temps, process kills, power loss,
   download kills, target cache; one end-to-end foreign-owner case needs the
   superuser and is skipped unprivileged) plus four ADR-governance tests, all
-  locally green (2026-11-16, Linux, as superuser, on the merge of this line with
-  `main` at `8bc0ef5`); 51 source-bound mutants in `differential/mutation-study.mjs`, all killed with
-  every detector (unit, Browser differential, python-tuf 7.0.1); three more since
-  2026-12-02 for the directory rule: 54/54 killed with every detector in the
-  workflow run at `de2f764` (PR #68).
+  locally green (2026-12-26, Linux, as superuser); 76 source-bound mutants in
+  `differential/mutation-study.mjs`, all killed with every detector (unit, Browser
+  differential, python-tuf 7.0.1).
 
 ### Activation-store spike (ADR-007a section 6)
 
@@ -176,14 +209,28 @@ capability approval, secure updates, safe extraction or runtime isolation.
   artifact;
 - crash matrix over process-crash, posix-strict and ordered-prefix persistence models
   in three platform variants (POSIX, NTFS journal hypothesis, no barrier):
-  58,078/58,078 crash cases consistent, 0 durability violations, 4/4 negative
-  controls detected, 312/312 real-filesystem process crashes on Linux;
-- 36/36 control mutations killed; evidence report bound to exact source digests;
+  67,188/67,188 crash cases consistent, 0 durability violations, 4/4 negative
+  controls detected, 347/347 real-filesystem process crashes on Linux;
+- 41/41 control mutations killed on an assertion of the test they name, five of them
+  barriers that are moved instead of removed; evidence report bound to exact source
+  digests;
 - `activation-store-ci` workflow: tests, platform probe and the real-filesystem
   process-crash matrix on Linux, Windows and macOS, and the control mutations on
   Linux (advisory, path-filtered).
 
 Not wired to any verifier, installer or runtime. See `spike/activation-store/README.md`.
+
+### Consent-surface spike
+
+- contract for the name a package gives itself: refused, never repaired; the same set as
+  Unicode properties and as a JSON Schema of plain ranges, equal over every code point
+  and in three regular-expression engines;
+- decision gate for "Allow": one request at a time, reading time before a click counts,
+  two clocks, single-use grant bound to exactly what was shown; checked against an
+  independent rule over every seven-event sequence from a request to a click.
+
+It does not decide which capabilities exist or who may grant them (issue #25), and no
+user has tried it. See `spike/consent-surface/README.md`.
 
 ## Not implemented
 
@@ -214,7 +261,9 @@ Not wired to any verifier, installer or runtime. See `spike/activation-store/REA
    (#61). Raw-byte ingress (#43), the python-tuf differential (#48), crash-safe
    client persistence (#50) and the #55/#56/#57 recovery fixes are in place.
 5. **Runtime evidence (#23):** exact Electron/CEF versions, sandbox configuration, compatibility and patch-SLA measurements.
-6. **T3 isolation:** outer sandbox/VM profile, OS-level deny, resource limits and independently observed null-egress.
+6. **T3 isolation:** independent review of the namespace experiment, a virtual-machine
+   variant, a display path, and sockets opened by a taken-over browser. Options, criteria
+   and the brief for the reviewer: `docs/research/2026-12-25_t3-boundary-options.md`.
 7. **T2 governance (#25):** publisher admission, capability approval, emergency removal and support lifecycle.
 8. **Release operations (#6):** incident, revocation, rollback, privacy and vulnerability handling.
 
@@ -227,8 +276,8 @@ The next implementation should be small and evidence-producing:
 3. extend the initial TUF harness with raw parsing, delegated publishers,
    differential evidence and atomic persistence/activation;
 4. implement the package verifier only after the exact container/signed-byte decision;
-5. build an Electron compatibility harness with no native bridge and an outer
-   Linux null-egress experiment;
+5. record the CEF exit criteria and an Electron patch policy (#23); the harness of ADR-006
+   passes on Windows and Linux with every control exercised;
 6. admit no third-party package and make no T3 claim before independent security evidence.
 
 ## Production-readiness statement

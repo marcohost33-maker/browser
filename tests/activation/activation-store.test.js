@@ -354,7 +354,8 @@ test('activation is compare-and-swap on the generation the caller observed', asy
 test('re-activating the active version is an idempotent no-op, even with a stale generation', async (t) => {
   const { store } = await freshStore(t);
   const v1 = await install(store, 1);
-  const again = await store.activate(v1, { expectedGeneration: 0 });
+  let again;
+  await assert.doesNotReject(async () => { again = await store.activate(v1, { expectedGeneration: 0 }); });
   assert.equal(again.changed, false);
   assert.equal(again.generation, 1);
   assert.equal(again.active, v1);

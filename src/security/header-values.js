@@ -59,6 +59,22 @@ const REQUIRED_PERMISSIONS_POLICY = REQUIRED_DISABLED_PERMISSIONS
 // (see FORBIDDEN_SERVED_HEADER_NAMES) — enforcement without telemetry.
 const REQUIRED_INTEGRITY_POLICY = 'blocked-destinations=(script style)';
 
+// Connection-Allowlist is one list for every connection a page can cause: requests,
+// but also navigation, pop-ups, preconnect and WebRTC, which CSP does not cover
+// (measured in tests/e2e/browser-egress.e2e.test.js). It is a second list of the same
+// endpoints as connect-src. Two lists can drift: an endpoint only here would widen
+// nothing but mislead, one only in connect-src would be approved and still blocked.
+// So the required value follows from connect-src. The parameters `webrtc` and
+// `redirects` block by default and are left out, because writing them down can only
+// loosen them.
+function requiredConnectionAllowlist(baseline) {
+  const sources = baseline?.directives?.['connect-src'];
+  // Keywords ('self', 'none') are no endpoints. Whether they may stand there is decided
+  // by the directive profile; here they must not lead to a value that no header can have.
+  const endpoints = Array.isArray(sources) ? sources.filter((source) => !String(source).startsWith("'")) : [];
+  return `(${['response-origin', ...endpoints.map((origin) => `"${origin}"`)].join(' ')})`;
+}
+
 const REQUIRED_EXACT_HEADERS = new Map([
   ['integrity-policy', REQUIRED_INTEGRITY_POLICY],
   ['x-content-type-options', 'nosniff'],
@@ -71,6 +87,7 @@ const REQUIRED_EXACT_HEADERS = new Map([
 const REQUIRED_HEADER_NAMES = new Set([
   'strict-transport-security',
   'integrity-policy',
+  'connection-allowlist',
   'x-content-type-options',
   'referrer-policy',
   'permissions-policy',
@@ -90,6 +107,8 @@ const FORBIDDEN_SERVED_HEADER_NAMES = new Set([
   // while blocking nothing. Same class as content-security-policy-report-only
   // above.
   'integrity-policy-report-only',
+  // Same class: reports connections and lets every one of them through.
+  'connection-allowlist-report-only',
   'report-to',
   'reporting-endpoints',
   'nel',
@@ -766,7 +785,11 @@ export function validateSecurityHeaderValues(baseline) {
       errors.push(`required security header ${JSON.stringify(name)} is missing`);
     }
   }
-  for (const [name, expected] of REQUIRED_EXACT_HEADERS) {
+  const exactHeaders = [
+    ...REQUIRED_EXACT_HEADERS,
+    ['connection-allowlist', requiredConnectionAllowlist(baseline)],
+  ];
+  for (const [name, expected] of exactHeaders) {
     const actual = byLowerName.get(name);
     if (typeof actual === 'string' && actual !== expected) {
       errors.push(`${name} must equal ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);

@@ -1,0 +1,8 @@
+{
+  "//": "The Electron release that CI downloads. Each SHA-256 is the one in SHASUMS256.txt of the release; package.json names the same version for local runs.",
+  "version": "45.8.2",
+  "sha256": {
+    "linux-x64": "fac4e412c83c71d4fe78c098aba46486db84e76e7511bce28dfe914ee2c737a3",
+    "win32-x64": "995589212d0daceb6e37e828dcc565765c343aba9bf2b7acbc4f912c8b1be3b3"
+  }
+}

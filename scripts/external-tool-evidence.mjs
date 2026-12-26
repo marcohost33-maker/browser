@@ -1,22 +1,24 @@
 #!/usr/bin/env node
 // external-tool-evidence — supply-chain inventory and advisory lookup for
 // executable CI tooling that is NOT in the npm dependency graph (today: the
-// pinned lychee release binary used by docs-ci and docs-external-links).
+// pinned release binaries of lychee, used by docs-ci and docs-external-links, and of
+// actionlint, used by zizmor.yml).
 //
 // A SHA-256 pin proves which archive ran, not what it contains or whether it is
 // affected by a known advisory. This script
 //   1. checks that every workflow pins exactly the version/asset/SHA-256 listed
-//      in scripts/external-tools.json,
-//   2. downloads the tool's Cargo.lock at the pinned source commit and verifies
-//      it against the SHA-256 in the manifest,
-//   3. writes an SPDX 2.3 inventory (tool + every Cargo.lock package),
-//   4. queries OSV (https://api.osv.dev) for every crate and version and writes
+//      in scripts/external-tools.json, and downloads no release that is not listed,
+//   2. downloads the tool's dependency list (Cargo.lock or go.mod) at the pinned
+//      source commit and verifies it against the SHA-256 in the manifest,
+//   3. writes an SPDX 2.3 inventory (tool + every package in that list),
+//   4. queries OSV (https://api.osv.dev) for every package and version and writes
 //      the findings with severity, summary and aliases.
 //
-// Limits, stated in the output too: Cargo.lock is a SUPERSET of what the
-// release binary links (all features, targets and dev-dependencies), and no
-// build provenance binds the binary to that lock file. A finding therefore
-// means "present in the lock", not "reachable in the binary".
+// Limits, stated in the output too: the list is a SUPERSET of what the release
+// binary links (all features, targets and test dependencies), and no build
+// provenance binds the binary to it. A finding therefore means "present in the
+// list", not "reachable in the binary". The Go toolchain is not in a go.mod; the
+// manifest names the one the binary reports, because it brings the standard library.
 //
 // Policy (`advisory_policy` in the manifest): "report" records findings and
 // never fails on them; "block" fails on every finding whose id or alias is not
@@ -32,8 +34,9 @@
 // error (no complete evidence), 2 usage error.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,6 +44,34 @@ const MANIFEST = path.join(REPO, 'scripts', 'external-tools.json');
 const OSV = 'https://api.osv.dev/v1';
 const OSV_BATCH = 1000;
 const POLICIES = new Set(['report', 'block']);
+
+const RETRY_WAITS_MS = [1_000, 4_000, 16_000];
+const ATTEMPT_MS = 30_000;
+
+/**
+ * fetch() that asks again after a passing failure: no or a broken connection, no answer in
+ * time, 429 or 5xx. Any other answer is final. Every request of this script only reads, and
+ * what still fails after the last attempt fails the run as before.
+ */
+export function persistent(fetchImpl, waits = RETRY_WAITS_MS) {
+  return async (url, init) => {
+    for (let attempt = 0; ; attempt += 1) {
+      const last = attempt === waits.length;
+      let failure;
+      try {
+        const response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(ATTEMPT_MS) });
+        await response.clone().arrayBuffer(); // a connection can break in the body as well
+        if (last || !(response.status === 429 || response.status >= 500)) return response;
+        failure = `HTTP ${response.status}`;
+      } catch (error) {
+        if (last) throw new Error(`${url}: ${error.cause?.message ?? error.message}`, { cause: error });
+        failure = error.cause?.message ?? error.message;
+      }
+      process.stderr.write(`${url}: ${failure}, next attempt in ${waits[attempt]} ms\n`);
+      await sleep(waits[attempt]);
+    }
+  };
+}
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -56,7 +87,25 @@ export function readManifest(file = MANIFEST) {
       || manifest.accepted_advisories.some((entry) => !entry?.id || !entry?.reason)) {
     throw new Error('external-tools.json: accepted_advisories entries need id and reason');
   }
+  for (const tool of manifest.tools) dependencyList(tool);
   return manifest;
+}
+
+const GO_MODULE = 'go+module';
+const GO_TOOLCHAIN = 'go+toolchain';
+
+/** The one dependency list of a tool: where it is, and how to read it. */
+export function dependencyList(tool) {
+  const kinds = {
+    cargo_lock: { label: 'Cargo.lock', read: parseCargoLock },
+    go_mod: { label: 'go.mod', read: (text) => parseGoMod(text, tool.go_mod.toolchain) },
+  };
+  const present = Object.keys(kinds).filter((kind) => tool[kind] !== undefined);
+  if (present.length !== 1) {
+    throw new Error(`external-tools.json: ${tool.name} needs exactly one of ${Object.keys(kinds).join(', ')}`);
+  }
+  const [kind] = present;
+  return { kind, ...kinds[kind], ...tool[kind] };
 }
 
 /** Every workflow listed for a tool must pin its version, asset name and SHA-256. */
@@ -80,6 +129,17 @@ export function checkWorkflowPins(manifest, root = REPO) {
       if (!text.includes(tool.asset.name)) errors.push(`${workflow}: does not download ${tool.asset.name}`);
     }
   }
+  // A release binary the manifest does not name would run without inventory and lookup.
+  const listed = new Set(manifest.tools.flatMap((tool) => tool.workflows.map((workflow) => `${workflow} ${tool.repository}`)));
+  const directory = '.github/workflows';
+  for (const file of readdirSync(path.join(root, directory)).filter((name) => /\.ya?ml$/.test(name)).sort()) {
+    const text = readFileSync(path.join(root, directory, file), 'utf8');
+    for (const [, repository] of text.matchAll(/(https:\/\/github\.com\/[^\s/"']+\/[^\s/"']+)\/releases\//g)) {
+      if (!listed.has(`${directory}/${file} ${repository}`)) {
+        errors.push(`${directory}/${file}: downloads a release of ${repository}, which the manifest does not list for it`);
+      }
+    }
+  }
   return errors;
 }
 
@@ -96,12 +156,32 @@ export function parseCargoLock(text) {
   return packages;
 }
 
+/** The modules a go.mod requires (go 1.17 or later: indirect ones too) and the toolchain. */
+export function parseGoMod(text, toolchain) {
+  const packages = [];
+  if (/^\s*(?:replace|exclude)\b/m.test(text)) throw new Error('go.mod changes its requirements (replace or exclude): not supported');
+  for (const [, block, single] of text.matchAll(/^require\s+(?:\(([^)]*)\)|([^(\n]+))$/gm)) {
+    for (const line of (block ?? single).split('\n')) {
+      const entry = line.replace(/\/\/.*$/, '').trim();
+      if (entry === '') continue;
+      const [, name, version] = /^(\S+)\s+(v\d\S*)$/.exec(entry) ?? [];
+      if (version === undefined) throw new Error(`go.mod requirement without name and version: ${entry}`);
+      packages.push({ name, version, source: GO_MODULE });
+    }
+  }
+  if (packages.length === 0) throw new Error('go.mod requires no module');
+  if (!/^\d+\.\d+(?:\.\d+)?$/.test(toolchain ?? '')) throw new Error('go_mod needs the toolchain that built the binary, e.g. "1.26.1"');
+  return [...packages, { name: 'stdlib', version: toolchain, source: GO_TOOLCHAIN }];
+}
+
 const spdxId = (text) => text.replace(/[^A-Za-z0-9.-]/g, '-');
 
 export function buildSpdx(tool, packages, created = new Date().toISOString()) {
   const toolId = `SPDXRef-Tool-${spdxId(tool.name)}`;
-  const crates = packages.map((entry, index) => ({
-    SPDXID: `SPDXRef-Crate-${index}-${spdxId(entry.name)}`,
+  const { kind, label } = dependencyList(tool);
+  const type = kind === 'go_mod' ? 'golang' : 'cargo';
+  const dependencies = packages.map((entry, index) => ({
+    SPDXID: `SPDXRef-Package-${index}-${spdxId(entry.name)}`,
     name: entry.name,
     versionInfo: entry.version,
     downloadLocation: entry.source?.startsWith('registry+')
@@ -111,9 +191,9 @@ export function buildSpdx(tool, packages, created = new Date().toISOString()) {
     externalRefs: [{
       referenceCategory: 'PACKAGE-MANAGER',
       referenceType: 'purl',
-      referenceLocator: `pkg:cargo/${entry.name}@${entry.version}`,
+      referenceLocator: `pkg:${type}/${entry.name}@${entry.version}`,
     }],
-    comment: entry.source ? `Cargo.lock source ${entry.source}` : 'workspace member (no source)',
+    comment: entry.source ? `${label} source ${entry.source}` : 'workspace member (no source)',
   }));
   return {
     spdxVersion: 'SPDX-2.3',
@@ -122,7 +202,7 @@ export function buildSpdx(tool, packages, created = new Date().toISOString()) {
     name: `${tool.name}-${tool.version}-external-tool`,
     documentNamespace: `https://spdx.org/spdxdocs/${tool.name}-${tool.version}-${randomUUID()}`,
     creationInfo: { created, creators: ['Tool: browser scripts/external-tool-evidence.mjs'] },
-    comment: 'Packages are the Cargo.lock at the pinned source commit: a superset of the linked binary; no build provenance binds the binary to it.',
+    comment: `Packages are the ${label} at the pinned source commit: a superset of the linked binary; no build provenance binds the binary to it.`,
     packages: [{
       SPDXID: toolId,
       name: tool.name,
@@ -135,13 +215,13 @@ export function buildSpdx(tool, packages, created = new Date().toISOString()) {
         referenceType: 'purl',
         referenceLocator: `pkg:github/${tool.repository.split('/').slice(-2).join('/')}@${tool.release_tag}`,
       }],
-    }, ...crates],
+    }, ...dependencies],
     relationships: [
       { spdxElementId: 'SPDXRef-DOCUMENT', relationshipType: 'DESCRIBES', relatedSpdxElement: toolId },
-      ...crates.map((crate) => ({
+      ...dependencies.map((dependency) => ({
         spdxElementId: toolId,
         relationshipType: 'DEPENDS_ON',
-        relatedSpdxElement: crate.SPDXID,
+        relatedSpdxElement: dependency.SPDXID,
       })),
     ],
   };
@@ -168,15 +248,18 @@ const GIT_COMMIT = /#([0-9a-f]{40})$/;
 const OSV_MAX_PAGES = 100;
 
 /**
- * The OSV identity of one Cargo.lock package, or why it has none (#60 review).
+ * The OSV identity of one package, or why it has none (#60 review).
  * OSV identifies a package by ecosystem and name; a crates.io name/version query
  * is right only for a crates.io registry entry. A workspace/path member
  * (`source` absent) or a crate from another registry merely SHARES a name with
  * whatever crates.io holds, so querying crates.io would attach that crate's
  * advisories (or miss the real ones). A git source is queried by its locked
- * commit, which OSV supports without a package.
+ * commit, which OSV supports without a package. OSV writes Go versions without "v".
  */
 export function osvQueryFor(entry) {
+  if (entry.source === GO_MODULE || entry.source === GO_TOOLCHAIN) {
+    return { query: { package: { ecosystem: 'Go', name: entry.name }, version: entry.version.replace(/^v/, '') } };
+  }
   if (entry.source !== null && CRATES_IO_SOURCES.has(entry.source)) {
     return { query: { package: { ecosystem: 'crates.io', name: entry.name }, version: entry.version } };
   }
@@ -208,7 +291,7 @@ function vulnIds(result, where) {
 }
 
 /**
- * OSV ids per Cargo.lock package. Pagination follows the batch contract: a
+ * OSV ids per package of a dependency list. Pagination follows the batch contract: a
  * result with `next_page_token` is continued by ANOTHER /v1/querybatch request
  * that carries only the queries still open, each with its own token (#60
  * review: the token was sent to /v1/query before). Packages without an OSV
@@ -307,7 +390,7 @@ export function evaluateUnqueried(unqueried, manifest) {
 
 export const EXIT_BLOCKED = 3;
 
-export async function main(argv = process.argv.slice(2), fetchImpl = fetch, {
+export async function main(argv = process.argv.slice(2), fetchImpl = persistent(fetch), {
   manifest: manifestOverride = null,
   root = REPO,
 } = {}) {
@@ -326,13 +409,14 @@ export async function main(argv = process.argv.slice(2), fetchImpl = fetch, {
   const spdx = [];
   let blocked = 0;
   for (const tool of manifest.tools) {
-    const response = await fetchImpl(tool.cargo_lock.url);
-    if (!response.ok) throw new Error(`${tool.cargo_lock.url}: HTTP ${response.status}`);
+    const list = dependencyList(tool);
+    const response = await fetchImpl(list.url);
+    if (!response.ok) throw new Error(`${list.url}: HTTP ${response.status}`);
     const lock = Buffer.from(await response.arrayBuffer());
-    if (sha256(lock) !== tool.cargo_lock.sha256) {
-      throw new Error(`${tool.name} Cargo.lock SHA-256 ${sha256(lock)} != pinned ${tool.cargo_lock.sha256}`);
+    if (sha256(lock) !== list.sha256) {
+      throw new Error(`${tool.name} ${list.label} SHA-256 ${sha256(lock)} != pinned ${list.sha256}`);
     }
-    const packages = parseCargoLock(lock.toString('utf8'));
+    const packages = list.read(lock.toString('utf8'));
     spdx.push(buildSpdx(tool, packages));
     const { findings, unqueried } = await queryOsv(packages, fetchImpl);
     const { rows, blocking } = evaluateAdvisories(findings, await describe(findings, fetchImpl), manifest);
@@ -342,7 +426,7 @@ export async function main(argv = process.argv.slice(2), fetchImpl = fetch, {
       name: tool.name,
       version: tool.version,
       asset_sha256: tool.asset.sha256,
-      cargo_lock_sha256: tool.cargo_lock.sha256,
+      [`${list.kind}_sha256`]: list.sha256,
       packages: packages.length,
       packages_with_advisories: findings.length,
       advisories: rows,
@@ -351,10 +435,10 @@ export async function main(argv = process.argv.slice(2), fetchImpl = fetch, {
         ...blocking.map((row) => `${row.package}@${row.version} ${row.id}`),
         ...unqueriedBlocking.map((entry) => `${entry.package}@${entry.version} not queried: ${entry.reason}`),
       ],
-      scope: 'Cargo.lock superset of the binary; reachability in the binary not assessed',
+      scope: `${list.label} superset of the binary; reachability in the binary not assessed`,
     });
     process.stdout.write(
-      `${tool.name} ${tool.version}: ${packages.length} Cargo.lock packages, `
+      `${tool.name} ${tool.version}: ${packages.length} ${list.label} packages, `
       + `${findings.length} with OSV advisories (${rows.length} advisory rows), `
       + `${unqueried.length} without an OSV identity (not queried), `
       + `${blocking.length + unqueriedBlocking.length} blocking under policy ${manifest.advisory_policy}\n`,

@@ -9,6 +9,80 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Added
 
+- Abfluss-Test im echten Browser (`tests/e2e/browser-egress.e2e.test.js`, laeuft in
+  `security-ci` mit dem Chrome des Runner-Images): 44 Kanaele, je ein eigener
+  Empfaenger, mit Positivkontrolle ohne Policy, dazu Worker, Medien, Downloads,
+  Speculation Rules, WebTransport und Dokumente ohne eigene Kopfzeilen. Ein eigener Test
+  liest aus dem Netzprotokoll des Browsers, welche fremden Namen aufgeloest werden: unter
+  der CSP allein auch die von **abgelehnten** Rahmen und Formularen.
+- Header `Connection-Allowlist: (response-origin)` in der Baseline 0.5.0 (ADR-011,
+  angenommen). Schliesst Navigation, Pop-up, Preconnect und WebRTC, die CSP nicht
+  erfasst; wirksam in Chrome/Chromium ab Version 152. Der Pflichtwert wird aus
+  `connect-src` abgeleitet.
+- Vollstaendigkeits-Gate: `npm test` vergleicht den Lauf mit den Testdateien laut git
+  und mit `tests/expected-skips.json`; der Bericht liegt im Security-Evidence-Artefakt.
+- `scripts/external-tool-evidence.mjs` fragt bei Netzfehlern, 429 und 5xx bis zu dreimal
+  nach. Ein einzelnes 503 machte den Pflicht-Check rot. Was danach noch fehlt, bleibt ein
+  Fehler; der gepinnte SHA-256 gilt unveraendert.
+- Vertrag fuer Pflicht-Checks (`.github/required-checks.json`,
+  `npm run ci:required`): jeder von `main` verlangte Name kommt von genau einem Job,
+  der immer laeuft und fehlschlagen kann.
+- `scripts/engine-patch-latency.mjs` und der woechentliche, beratende Workflow
+  `engine-patch-latency`: Ist das gepinnte Electron hinter seiner Engine zurueck, und wie
+  lange brauchte Electron fuer jede Chromium-Version? Gemessen fuer Electron 45: Median
+  3,2 Tage, laengstens 8,4. ADR-006 hat dazu einen Vorschlag, wer welchen Schritt eines
+  Engine-Fixes verantwortet und wann Electron zu verlassen ist; die Grenzwerte und die
+  Runtime-Wahl bleiben beim Owner.
+- `actionlint` 1.7.12 (Version und SHA-256 gepinnt) laeuft im Pflicht-Check
+  `zizmor workflow audit` mit: GitHub liest einen vertippten Schrittnamen als leeren
+  Wert, nicht als Fehler. Das Inventar externer Werkzeuge kennt jetzt auch Go-Programme
+  (go.mod plus Toolchain) und lehnt Downloads ab, die es nicht auffuehrt.
+- `npm run ci:required` verlangt fuer jeden Job eine Zeitgrenze und fuer jede Pipe
+  `pipefail`.
+- Vergleich ganzer TUF-Refreshes mit dem `Updater` von python-tuf 7.0.1
+  (`spike/tuf-offline-metadata/differential/compare-refresh.mjs`, im Workflow
+  `tuf-ed25519-differential`): 18 Szenarien, 44 Refreshes hintereinander, nach jedem
+  Entscheidung, Grund und gespeicherte Versionen; schliesst die Luecke bei der
+  Fast-Forward-Recovery (5.3.11). Zwei Abweichungen sind begruendet: werden nur die
+  Snapshot-Schluessel gewechselt, erholt sich python-tuf nicht, dieser Client schon.
+- Offizielle Konformitaets-Suite des TUF-Projekts gegen den stateful Client
+  (`spike/tuf-offline-metadata/conformance/`, Job `conformance`), auf einen Commit
+  gepinnt und im Profil des Projekts (Ed25519): 82 von 128 Tests passen dazu, 70 bestehen,
+  12 weichen begruendet ab. Jede Abweichung ist auf die Zeile genau festgehalten; besteht
+  so ein Test unerwartet oder scheitert er woanders, ist der Lauf rot.
+- Mutationsurteil (`scripts/lib/mutation-verdict.js`): getoetet ist ein Mutant nur, wenn
+  der genannte Test an einer Behauptung scheitert und vorher gruen war. Der
+  Activation-Store hat fuenf Mutanten mehr, die eine Sperre verschieben statt entfernen,
+  und zwei Crash-Szenarien, ohne die zwei davon ueberlebten: 41/41 getoetet,
+  67'188/67'188 Crash-Faelle konsistent, 347/347 reale Prozess-Crashes (Linux).
+- Spike `spike/outer-sandbox/` (WS-5): aeussere Linux-Box um einen unveraenderten
+  Browser, gebaut von einem gewoehnlichen Konto mit bubblewrap und systemd. Von 44
+  Kanaelen einer Seite ohne jede Policy erreichen mit Host-Netz 40 ihr Ziel, ohne Netz keiner.
+  Grenzen fuer Speicher, Prozesse, CPU, Dateien, Platz und Zeit; der Start erfolgt erst,
+  wenn der Kernel die Box von aussen bestaetigt. Laeuft in `security-ci`. Keine
+  T3-Aussage: gleicher Kernel, ohne Fenster, ohne unabhaengiges Review.
+  **Haertung nach Selbstpruefung:** exakter Vergleich aller Mounts, Groessen, Grenzen und
+  Paket-Bytes von aussen; der Filter kannte `SOCK_PACKET`, `socketpair`, Netlink-Protokolle,
+  Schluesselbunde und eigene Mounts nicht; begrenzter Leser ausserhalb der Box.
+  Speicherabbilder verliessen die Box auf Rechnern mit `systemd-coredump` oder Apport trotz
+  Grenze 0; jetzt gilt der Sonderwert 1, und der Filter haelt ihn fest.
+  **Haertung nach einer Pruefung ohne Vorwissen:** geerbte Descriptoren des Supervisors
+  fuehrten an allen Mounts vorbei; die Zeitgrenze konnte still ausfallen; eine erlaubte
+  Nachricht hielt den Supervisor 22 s auf; gueltiges JSON konnte ihn beenden. Alle acht
+  Befunde sind behoben und je mit einem Test belegt.
+- Entscheidungsvorlage fuer die Grenze von T3 (`docs/research/2026-12-25_t3-boundary-options.md`):
+  Optionen, Ausschlusskriterien, Empfehlung und Auftrag fuer das unabhaengige Review. Keine
+  Entscheidung.
+- `runtime-eval-ci`: das Electron-Geruest aus ADR-006 (Electron 45.8.2, per SHA-256
+  gepinnt) laeuft auf Linux in der Box, ohne Bildschirm und mit allen Kontrollen
+  ausgefuehrt; 44 Kanaele unter eigenem Schema, 41 davon mit Kontrolle. Auf Windows
+  Server 2025 besteht das Geruest ebenfalls mit allen Kontrollen; der Haenger und der Start
+  eines fremden Programms werden dort erstmals nachweislich erkannt. Die beiden
+  Exfiltrations-Tests aus #11 laufen damit erstmals in der CI. Keine Runtime-Wahl.
+- Spike `spike/consent-surface/`: Vertrag fuer Namen, die ein Paket sich selbst gibt,
+  und Entscheidungsautomat fuer "Erlauben". Keine Entscheidung ueber Capabilities.
+- CI fuehrt zwei bisher nie gelaufene Pruefungen aus: volle Crash-Matrix (Linux) und
+  der TUF-Test mit einem zweiten Konto.
 - Scaffold aus `code-factory` Copier-Template (14-Element-Struktur).
 - Formatneutraler Activation-Store als Spike fuer ADR-007a Abschnitt 6
   (`spike/activation-store/`): content-adressierte, unveraenderliche Objekte statt
@@ -68,6 +142,38 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Security
 
+- TUF-Client-Spike, Speicherung des Root (2026-12-26): Der Client pruefte einen neuen Root
+  richtig, speicherte ihn aber erst mit der ganzen Kette. Scheiterte danach ein Schritt
+  (kein Timestamp, gefaelschter naechster Root, abgelaufener Root), ging er verloren, und
+  eine mit den widerrufenen Schluesseln signierte Kette wurde beim naechsten Versuch wieder
+  angenommen. Jetzt wird jeder Root sofort nach seiner Pruefung gespeichert, wie es
+  TUF 5.3.8 verlangt; der Reset-Marker geht ihm voraus, wenn er die Timestamp- oder
+  Snapshot-Schluessel aendert. Folge: nach einem solchen Wechsel lehnt der Start ohne Netz
+  ab, bis ein Refresh gelingt. Gefunden durch den Vergleich mit python-tuf,
+  `pr_nr/NR/verified-root-lost-when-the-refresh-fails.md`.
+- TUF-Client-Spike, Befunde der offiziellen Suite (2026-12-26): Der Client lehnte gueltig
+  signierte Roots ab, wenn eine Signatur leer war (Platzhalter von `tuf-on-ci`, auch in der
+  oeffentlichen Sigstore-Root 12 und 13) oder eine Rolle eine hoehere Schwelle als Schluessel
+  hatte. An einem solchen Root waere er nie mehr vorbeigekommen, auch nicht an der Korrektur.
+  Beides wird jetzt angenommen; eine leere Signatur zaehlt nicht, fuer eine nicht
+  erfuellbare Rolle wird weiter nichts angenommen. Ausserdem prueft der Refresh jede Datei,
+  bevor er die naechste anfordert.
+- TUF-Pruefkern, Befunde aus der Review von #69 (2026-12-26): Ein gueltig signierter Root
+  sperrte den Client auch dann aus, wenn daneben eine Signatur in anderem Format stand, eine
+  Signatur in Grossbuchstaben geschrieben war oder eine Rolle einen Schluessel nannte, den
+  der Root nicht enthaelt. Der Vergleich von 34 Root-Varianten mit python-tuf fand dazu
+  einen Fehler, der jede Datei betraf: Steuerzeichen in Texten (etwa ein Zeilenumbruch)
+  gingen als JSON-Escape in die Signaturpruefung ein statt als das Zeichen selbst, wie OLPC
+  Canonical JSON es verlangt; eine von anderen Werkzeugen richtig signierte Datei galt als
+  unsigniert. Was das Profil weiterhin absichtlich ablehnt, steht im README des Spikes.
+- `npm test` war unter Windows rot oder meldete ungenannte Auslassungen. 46 Tests, die dort
+  nicht laufen koennen, stehen jetzt mit Grund in `tests/expected-skips.json`, und
+  `security-ci` hat einen beratenden Job `npm test on Windows`.
+- `npm run ci:required` liess Gates durch, die nicht fehlschlagen koennen: ein Ergebnis, das
+  nur ausgegeben oder im Kommentar genannt wird, `if: false`, `!main` im Branch-Filter, ein
+  zweiter Job mit demselben Namen aus einer Matrix, `pipefail` nach der Pipe und eine Pipe in
+  `"$(...)"`. Bekannte Grenzen stehen im Kopf der Datei. `npm test` lehnt eine Auslassung ab,
+  deren Name in der Datei zweimal vorkommt.
 - Activation-Store, Kontogrenze des Store-Orts (2026-12-02; offener Punkt aus
   `todo/` vom 2026-11-03). Bisher lehnte der Store nur einen weltbeschreibbaren
   oder fremden Root ab. Ein gruppenbeschreibbarer Root und ein Elternverzeichnis,

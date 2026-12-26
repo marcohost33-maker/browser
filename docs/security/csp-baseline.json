@@ -1,7 +1,7 @@
 {
   "$schema-note": "Machine-readable emitted security-policy baseline for APP-01 M1. src/security/header-values.js independently enforces exact directives, exact header values, checked metadata and final-response restrictions so this data cannot silently widen. Any policy change must update baseline, contract, tests, security rationale and applicable ADR in one reviewed change.",
-  "version": "0.4.0",
-  "date": "2026-08-13",
+  "version": "0.5.0",
+  "date": "2026-12-25",
   "directives": {
     "default-src": [
       "'none'"
@@ -69,6 +69,7 @@
     "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
     "X-Content-Type-Options": "nosniff",
     "Integrity-Policy": "blocked-destinations=(script style)",
+    "Connection-Allowlist": "(response-origin)",
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "accelerometer=(), autoplay=(), bluetooth=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), local-fonts=(), local-network=(), loopback-network=(), magnetometer=(), microphone=(), payment=(), picture-in-picture=(), publickey-credentials-create=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), storage-access=(), usb=(), xr-spatial-tracking=()",
     "Cross-Origin-Opener-Policy": "same-origin",

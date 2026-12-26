@@ -1,8 +1,8 @@
 # Spike: Runtime-Evaluation common test app (ADR-006)
 
-- Status: **framework-neutral payload + assertion spec only.** The four
-  platform harnesses (Electron / CEF / WebView2 / Tauri) are a later,
-  OS-specific step and are **not** in this directory.
+- Status: framework-neutral payload and assertion spec, plus one harness:
+  [`harness/electron`](harness/electron), measured on Windows and Linux. The harnesses
+  for CEF, WebView2 and Tauri are a later, OS-specific step.
 - Implements the ADR-006 "Common test app" clause: **one** deterministic,
   network-disabled payload with **identical** assertions reused for every
   candidate runtime. See `docs/adr/ADR-006-runtime-evaluation-protocol.md`
@@ -152,6 +152,33 @@ hardened harness, and the ADR-006 Windows row should be re-measured before it is
 cited as settled. New runs write `RESULTS_<PLATFORM>_<run-date>.md` and never
 overwrite an existing document.
 
+### In CI: Windows, and Linux in the outer box
+
+`runtime-eval-ci` downloads the release that `harness/electron/release.json` pins. On Windows
+Server 2025 it runs the harness as it is and prints the document with its SHA-256. Result,
+taken over byte for byte:
+[`RESULTS_WINDOWS_2026-12-25.md`](harness/electron/RESULTS_WINDOWS_2026-12-25.md), exit 0.
+
+On Linux the harness runs as a package inside [`spike/outer-sandbox`](../outer-sandbox/README.md): no
+network, no display, the sandbox of Chromium on, nothing of the host writable. The report
+comes out over a descriptor (`--report-fd`). Result:
+[`RESULTS_LINUX_2026-12-25.md`](harness/electron/RESULTS_LINUX_2026-12-25.md), exit 0.
+
+Three controls could not be observed before, or were not proven:
+
+- **Hang.** Chromium starts its timer only when input goes unanswered, and Electron 45
+  reports after about 16 s. The harness sent no input and waited 12 s, so both Windows
+  documents of 2026-08 and 2026-11 say NOT MEASURED. It now sends a key and waits 30 s,
+  and sees the hang on both systems after about 16 s.
+- **External protocol on Linux.** `xdg-open` ends within milliseconds and is missed by a
+  look at the process table. Recorders stand in its place, and the harness opens each
+  address once itself as the control.
+- **External protocol on Windows.** The control was that a handler is *registered*
+  (`outlook.exe` in 2026-11), not that its start would be seen. On a server none is. During
+  the measurement the harness now registers a recorder for `web+spikeext`, for the current
+  account only, and opens the address once itself. Other schemes are still only watched in
+  the process table.
+
 ## Measurement TODO hooks (harness-owned, ADR-006 *Measurements*)
 
 The payload gives correctness; the harness owns the numbers. Wire these as
@@ -176,8 +203,8 @@ TODOs per candidate and publish raw samples (p50/p95), never a synthetic score:
 
 ## Non-goals / limits (honest scope)
 
-- This directory contains **no** runtime and **no** native harness code — those
-  need Win/Mac/Linux builds and are the next, platform-specific step.
+- This directory contains **no** runtime. A result for one runtime on one system says
+  nothing about another, and no runtime is selected here.
 - JS-only probes (`popup`, `external_protocol`, `native_ipc_zero_grant`) can
   only observe the in-page effect; the OS-level truth (handler launch, download
   write, ungranted-bridge call rejection) is asserted by the harness.

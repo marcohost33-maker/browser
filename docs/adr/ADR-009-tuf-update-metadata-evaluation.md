@@ -174,6 +174,32 @@ to be re-based on v1.0.37 or record why not. Separately, specification issue #10
 control of the client's trusted metadata store; the client's account boundary and
 its stated limit are recorded in `spike/tuf-offline-metadata/client/README.md`.
 
+Amendment 2026-12-26: the specification is still at v1.0.37, and the project POUF
+stays at v1.0.35. The pin is the value of `spec_version` that every fixture carries and
+the verifier demands; the only normative change since then (5.6.7.1) concerns delegated
+targets, which the spike refuses. A higher number would claim a rule that is neither
+implemented nor tested. The pin moves in the change that adds delegations, together with
+a test for 5.6.7.1. Draft PR #49 has therefore no use left.
+
+The same day the client was compared with the full `Updater` of python-tuf over several
+refreshes in a row (`spike/tuf-offline-metadata/differential/README.md`). This closes
+the gap for fast-forward recovery (5.3.11), and it found a violation of 5.3.8: a
+verified root was lost when a later step of the refresh failed, so keys it had revoked
+were trusted again. An update client for production needs that comparison from the start:
+the crash tests and the single-decision comparison had both passed.
+
+The official conformance suite of the TUF project now runs against the client as well, in
+the project POUF (`spike/tuf-offline-metadata/conformance/README.md`): 82 of its 128 tests
+apply, 70 pass, 12 differ for a stated reason. It found signed roots that the client
+refused and could never have got past. A review found one more, and the comparison made for
+it another kind of error: a control character in a string was signed as its JSON escape, not
+as OLPC canonical JSON says, so a correct file from another tool would have counted as
+unsigned. All are fixed; what the profile still refuses on purpose is listed in
+`spike/tuf-offline-metadata/README.md`. One departure from the specification stays, on
+purpose: a timestamp or snapshot is stored only together with the files it leads to, while
+5.4.5 and 5.5.7 store each at once. Before a production client is accepted, its owner has to
+confirm this or choose the literal reading.
+
 ## Evaluation deliverables
 
 - [ ] exact v1.0.35 clauses mapped to implementation requirements;

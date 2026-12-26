@@ -523,6 +523,7 @@ test('a forged reset marker grants nothing beyond deleting the retained role fil
     'reject-snapshot-rollback-against-trusted-state',
     'reject-targets-rollback-against-trusted-state',
     'reject-timestamp-rollback-against-trusted-state',
+    'valid-control-characters-in-strings',
     'valid-pretty-envelope',
     'valid-unicode-key-ordering',
   ]);

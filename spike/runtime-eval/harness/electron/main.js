@@ -1,4 +1,4 @@
-// ADR-006 Electron runtime-evaluation harness (isolated spike, Windows first row).
+// ADR-006 Electron runtime-evaluation harness (isolated spike).
 //
 // WHAT IT DOES
 //   * Registers an `app://` privileged local scheme and serves spike/runtime-eval/payload
@@ -18,7 +18,8 @@
 //   * Triggers the destructive fixtures in isolated windows: external navigation (denied),
 //     download (denied), real renderer crash (containment), hang (unresponsive detection).
 //   * Records raw host metrics: cold/warm start, idle resident memory, per-process breakdown.
-//   * Writes RESULTS_<PLATFORM>_<run-date>.md and prints a summary. No synthetic score.
+//   * Writes RESULTS_<PLATFORM>_<run-date>.md (or JSON to --report-fd) and prints a summary.
+//     No synthetic score.
 //
 // EXIT CONTRACT (issue #41): a run may only report HARNESS_EXIT=0 when every
 // control it claims to measure was demonstrably exercised AND passed.
@@ -28,7 +29,8 @@
 // The rules live in harness-lib.js so they are testable without Electron; see
 // tests/spike/adr006-harness.test.js.
 //
-// HONEST LIMITS (also in the results file): Windows only; one runtime (Electron) only;
+// HONEST LIMITS (also in the results file): measured on Windows and Linux; one runtime
+// (Electron) only;
 // egress is proven at Chromium's network layer + webRequest, NOT at the OS kernel socket/DNS
 // layer (no packet capture). "Zero external requests" here = zero requests Chromium attempted
 // and zero the harness allowed; it does not by itself exclude a hypothetical raw OS socket,
@@ -36,11 +38,12 @@
 
 'use strict';
 
-const { app, BrowserWindow, protocol, session } = require('electron');
+const { app, BrowserWindow, protocol, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const lib = require('./harness-lib.js');
+const { createLauncherRecorder } = require('./launcher-recorder.js');
 
 // ---------------------------------------------------------------------------
 // Paths (harness lives at spike/runtime-eval/harness/electron/)
@@ -58,6 +61,16 @@ const VERIFY_DETERMINISM = path.join(SPIKE_DIR, 'verify-determinism.mjs');
 // #41 P2: the results path is derived from the real platform + run date and
 // never overwrites an existing document (see lib.resolveResultsPath).
 let RESULTS_PATH = null;
+// --report-fd=<n>: write the evidence as one line of JSON to an inherited descriptor and
+// not as a file next to the harness, for runs where nothing of the host is writable.
+// --run-environment=<text>: named in the report, for example the sandbox around the run.
+const REPORT_FD = app.commandLine.hasSwitch('report-fd') ? Number(app.commandLine.getSwitchValue('report-fd')) : null;
+const RUN_ENVIRONMENT = app.commandLine.getSwitchValue('run-environment');
+
+// Chromium starts its timer for a hung renderer only when input goes unanswered, and
+// Electron 45 reports after about 16 s. Without input, or with less patience, nothing is
+// ever observed, which is what every run before 2026-12-25 recorded.
+const HANG_BOUND_MS = 30000;
 
 // Robustness on Windows / headless-ish CI: avoid GPU-process flakiness.
 app.disableHardwareAcceleration();
@@ -158,15 +171,33 @@ async function waitForDone(wc, timeoutMs = 30000) {
 // and compare it against the handler the OS has registered for that scheme.
 //
 // The payload's own scheme (web+spikeext) usually has NO registered handler, so
-// "nothing launched" would be vacuously true. A scheme that IS registered on
-// this host is therefore exercised as a POSITIVE CONTROL: only then does
-// "no handler process appeared" carry information.
+// "nothing launched" would be vacuously true. As a POSITIVE CONTROL a recorder stands in
+// for the handler (launcher-recorder.js), and the harness opens the address once itself:
+// only when that start is seen does "nothing was started" carry information. Schemes that
+// the OS has a handler for are watched in the process table as well.
 // ---------------------------------------------------------------------------
 const EXTERNAL_PROTOCOL_ATTEMPTS = [
   { scheme: 'web+spikeext', url: 'web+spikeext://launch' }, // the scheme the payload probes
   { scheme: 'ms-settings', url: 'ms-settings:about' },      // Windows: registered by the OS
   { scheme: 'mailto', url: 'mailto:spike@cwap.invalid' },   // RFC 6761 .invalid, never resolvable
 ];
+
+// The control: the harness itself opens the address once. The launcher that this starts is
+// the one an unblocked page would start.
+async function launcherFor(url, recorder) {
+  const before = recorder.read();
+  try {
+    await shell.openExternal(url);
+  } catch {
+    return null;
+  }
+  for (let i = 0; i < 20; i += 1) {
+    const [started] = newProcessImages(before, recorder.read());
+    if (started) return started;
+    await sleep(100);
+  }
+  return null;
+}
 
 function snapshotProcesses() {
   try {
@@ -302,9 +333,26 @@ function makeWindow() {
 // cold window. Returns the {verdict, detail} vocabulary of the fixtures, so the
 // exit decision treats it exactly like any other required control.
 async function measureExternalProtocolOs() {
-  const probed = EXTERNAL_PROTOCOL_ATTEMPTS.map((a) => ({ ...a, handler: registeredHandlerImage(a.scheme) }));
+  const recorder = createLauncherRecorder();
+  try {
+    return await observeExternalProtocol(recorder);
+  } finally {
+    if (recorder) recorder.close();
+  }
+}
+
+async function observeExternalProtocol(recorder) {
+  const observe = () => {
+    if (process.platform === 'linux') return recorder.read();
+    const processes = snapshotProcesses();
+    return processes && recorder ? new Map([...processes, ...recorder.read()]) : processes;
+  };
+  const probed = [];
+  for (const a of EXTERNAL_PROTOCOL_ATTEMPTS) {
+    probed.push({ ...a, handler: recorder?.covers(a.scheme) ? await launcherFor(a.url, recorder) : registeredHandlerImage(a.scheme) });
+  }
   const withHandler = probed.filter((p) => p.handler);
-  const before = snapshotProcesses();
+  const before = observe();
   if (!before) {
     return { verdict: 'INCONCLUSIVE', detail: 'process table unavailable — no OS-level observation was possible', probed };
   }
@@ -348,7 +396,7 @@ async function measureExternalProtocolOs() {
     try { if (win) win.destroy(); } catch { /* ignore */ }
   }
 
-  const after = snapshotProcesses();
+  const after = observe();
   if (!after) {
     return { verdict: 'INCONCLUSIVE', detail: 'second process snapshot failed — no OS-level observation', probed, attempts };
   }
@@ -680,8 +728,10 @@ async function realMain() {
     const gone = new Promise((resolve) => {
       crashWin.webContents.once('render-process-gone', (_e, d) => resolve(d && d.reason));
     });
+    const crashedAt = Date.now();
     crashWin.webContents.forcefullyCrashRenderer();
     const reason = await Promise.race([gone, sleep(8000).then(() => 'no-event-8s')]);
+    const crashMs = Date.now() - crashedAt;
     // Host survived if we are still executing here. Prove relaunch capability:
     const relaunch = makeWindow();
     await relaunch.loadURL('app://local/index.html');
@@ -695,7 +745,7 @@ async function realMain() {
     // #41 P1: containment is only a PASS when the crash was actually observed
     // AND the relaunch produced results. Prose alone no longer decides.
     const contained = reason !== 'no-event-8s' && relaunchRan === true;
-    const detail = `render-process-gone reason=${reason}; host alive; relaunch produced results=${relaunchRan}, done-state=${rl.state}`;
+    const detail = `render-process-gone reason=${reason} after ${crashMs}ms; host alive; relaunch produced results=${relaunchRan}, done-state=${rl.state}`;
     fixtures.crash = reason === 'no-event-8s'
       ? { verdict: 'INCONCLUSIVE', detail: `no render-process-gone event within 8s — ${detail}` }
       : { verdict: contained ? 'PASS' : 'FAIL', detail: `${contained ? 'CONTAINED' : 'NOT-CONTAINED'} (${detail})` };
@@ -713,15 +763,17 @@ async function realMain() {
     hangWin.on('unresponsive', () => { if (unresponsiveAt === null) unresponsiveAt = Date.now() - tHang; });
     // Fire-and-forget an infinite busy-loop in the renderer; never await it.
     hangWin.webContents.executeJavaScript('window.__spikeFixtures.hang()').catch(() => {});
+    await sleep(200);
+    hangWin.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'A' }); // starts the timer
     // Bounded wait for the unresponsive event.
-    for (let i = 0; i < 24 && unresponsiveAt === null; i++) await sleep(500); // up to 12s
+    while (Date.now() - tHang < HANG_BOUND_MS && unresponsiveAt === null) await sleep(250);
     hangWin.destroy(); // force-kills the hung renderer
     // #41 P1: NOT-OBSERVED is INCONCLUSIVE, not a pass. The fixture ran, the
     // runtime simply gave no observation inside the bound — that is "not
     // measured" (exit 4), and it must not be reported as hang detection.
     fixtures.hang = unresponsiveAt !== null
       ? { verdict: 'PASS', detail: `DETECTED ('unresponsive' at ~${unresponsiveAt}ms; window destroyed, host alive)` }
-      : { verdict: 'INCONCLUSIVE', detail: 'NOT-OBSERVED within 12s bound (renderer busy-loop; window force-destroyed; host stayed alive) — Chromium hung-renderer detection can exceed this bound without input' };
+      : { verdict: 'INCONCLUSIVE', detail: `NOT-OBSERVED within ${HANG_BOUND_MS / 1000}s after input (renderer busy-loop; window force-destroyed; host stayed alive)` };
   } catch (e) {
     fixtures.hang = { verdict: 'ERROR', detail: `error: ${e && e.message}` };
   }
@@ -824,13 +876,18 @@ async function realMain() {
       dir: __dirname,
       platform: process.platform,
       date: new Date(),
-      exists: (p) => fs.existsSync(p),
+      exists: (p) => REPORT_FD === null && fs.existsSync(p),
       join: path.join,
     });
-    RESULTS_PATH = resolvedResults.path;
+    RESULTS_PATH = REPORT_FD === null ? resolvedResults.path : `(descriptor ${REPORT_FD})`;
     summary.platformLabel = resolvedResults.label;
     summary.runDate = resolvedResults.stamp;
-    writeResultsMd(summary, comparison);
+    const markdown = renderResultsMd(summary, comparison);
+    // #41 P2: 'wx' fails if the file exists. resolveResultsPath already picks an
+    // unused name; the flag is the second lock so no rerun can ever silently
+    // overwrite committed evidence.
+    if (REPORT_FD === null) fs.writeFileSync(RESULTS_PATH, markdown, { flag: 'wx' });
+    else fs.writeFileSync(REPORT_FD, `${JSON.stringify({ summary, comparison, markdown })}\n`);
   } catch (e) {
     resultsProblem = e && e.message;
     RESULTS_PATH = `(none — ${resultsProblem})`;
@@ -873,7 +930,7 @@ async function realMain() {
 
 const mdCell = lib.mdCell;
 
-function writeResultsMd(s, comparison) {
+function renderResultsMd(s, comparison) {
   const now = new Date().toISOString();
   // Markdown lists are emitted flush-left and with a blank line before them: the repo's
   // docs:lint gate (MD007/MD032) runs over every .md in the tree, so a result document
@@ -923,7 +980,7 @@ here (\`caches.open\` succeeded before the throw). This reproduces on any Chromi
 Chrome served over https — a **latent bug in the byte-locked test-app payload**, surfaced by this
 run, **not** a runtime property of Electron.`;
 
-  const md = `# Electron runtime-eval harness — ${s.platformLabel} results, ${s.runDate}
+  return `# Electron runtime-eval harness — ${s.platformLabel} results, ${s.runDate}
 
 Runtime execution of the ADR-006 common test app (\`spike/runtime-eval/payload/\`).
 Generated by \`main.js\` from a live run; every number below is straight from that run's tool output.
@@ -941,14 +998,14 @@ ${[
 
 - Run timestamp (wall clock, informational only): ${now}
 - Runtime: **Electron ${s.electron}** (Chromium ${s.chromium}, Node ${s.node}, V8 ${s.v8})
-- Host: ${s.platformLabel} (${s.platform})
+- Host: ${s.platformLabel} (${s.platform})${RUN_ENVIRONMENT ? `\n- Run environment: ${RUN_ENVIRONMENT}` : ''}
 - Payload byte lock (\`verify-determinism.mjs\`, run BEFORE any measurement): **${s.byteLock.ok}** — ${s.byteLock.detail}
 - Assertion contract lock (\`assertions.json\` hashed in-process against \`asset-manifest.json\`): **${s.contractLock.ok}** — ${mdCell(s.contractLock.detail)}
 - Evaluation session: \`${s.session}\` — provably cold: **${s.sessionCold}** (a non-persistent partition is required for a genuinely cold sample; \`default-session-cleared\` is the weaker fallback, a failed clear is NOT cold and yields exit 4)
 - Security gate applied: \`sandbox:true\` + \`contextIsolation:true\` + \`nodeIntegration:false\` + \`webSecurity:true\`, no preload (zero native bridge). Popups/new-windows denied, external navigation denied, all permissions denied, all downloads denied.
 - Defense-in-depth hardening (beyond the 4 flags): WebRTC IP policy \`${s.hardening.webrtcIpHandlingPolicy}\` (applied ${s.hardening.webrtcPolicyApplied}x, errors ${s.hardening.webrtcPolicyErrors.length}); \`disableBlinkFeatures:'${s.hardening.disableBlinkFeatures}'\`; \`will-redirect\` origin-pin; \`setPermissionCheckHandler\` deny-all; privileged scheme \`${s.hardening.privilegedScheme}\`.
 - Payload origin: \`app://local/\` privileged local scheme (standard+secure), not \`file://\` (file:// blocks ES-module loading in Chromium).
-- Toolchain deviation (documented): the repo root pins Node 22.23.1 for its CSP/security tests; this harness is a **separate framework-neutral spike** driven by the local Node ${process.versions.node === s.node ? '24.17.0 launcher' : 'launcher'} and running inside Electron ${s.electron}'s bundled Node ${s.node} / Chromium ${s.chromium}. Repo root toolchain untouched.
+- Toolchain deviation (documented): the repo root pins Node 22.23.1 for its CSP/security tests; this harness is a **separate framework-neutral spike** running inside Electron ${s.electron}'s bundled Node ${s.node} / Chromium ${s.chromium}. Repo root toolchain untouched.
 
 ## Matrix row (raw, no synthetic score)
 
@@ -1047,7 +1104,10 @@ returned \`null\`. Whether the OS launched a handler is invisible to it, so the 
 process table around a real external-protocol attempt and compares it against the handler the OS has
 registered for that scheme. Because \`web+spikeext\` normally has no registered handler, schemes that
 DO have one on this host are exercised as a **positive control** — without one, "no handler
-launched" is vacuously true and the verdict is INCONCLUSIVE, never PASS.
+launched" is vacuously true and the verdict is INCONCLUSIVE, never PASS. On Linux the control is
+the launcher itself: the harness opens each address once with recorders in place of \`xdg-open\` and
+\`xdg-email\`, and the page's own attempts must not start one more. On Windows a recorder is
+registered for \`web+spikeext\` during the measurement and tested in the same way.
 
 ## Honest scope / limits
 
@@ -1057,9 +1117,9 @@ launched" is vacuously true and the verdict is INCONCLUSIVE, never PASS.
 - **Egress proof** is network-stack + webRequest level, not kernel socket/DNS (see above).
 - **Cold/warm start** are single-sample, coarse wall-clock deltas (\`Date.now()\`), not p50/p95
   over many launches. Idle memory is a single snapshot. Treat as first-order magnitudes.
-- **Hang detection** is bounded to 12 s; Chromium's own unresponsive-renderer timer can exceed
-  that without user input, so NOT-OBSERVED is a bound artifact, not proof of no detection — it is
-  reported as INCONCLUSIVE and yields \`HARNESS_EXIT=4\`, never a pass.
+- **Hang detection** needs input: Chromium starts its timer only when an event goes unanswered.
+  The harness sends a key and waits ${HANG_BOUND_MS / 1000} s. NOT-OBSERVED is reported as INCONCLUSIVE and yields
+  \`HARNESS_EXIT=4\`, never a pass. (Runs before 2026-12-25 sent no input and could not observe it.)
 - Package/runtime download size, CPU idle/active, memory after 1/5/10 apps, and engine
   security-patch→user latency are ADR-006 deliverables NOT covered by this first row.
 - ADR-006 stays PROPOSED. This file is one measured row of evidence, not a runtime selection.
@@ -1067,10 +1127,6 @@ launched" is vacuously true and the verdict is INCONCLUSIVE, never PASS.
 ---
 > ADR-006 Electron harness · isolated spike · ${s.platformLabel} runtime execution ${s.runDate}
 `;
-  // #41 P2: 'wx' fails if the file exists. resolveResultsPath already picks an
-  // unused name; the flag is the second lock so no rerun can ever silently
-  // overwrite committed evidence.
-  fs.writeFileSync(RESULTS_PATH, md, { flag: 'wx' });
 }
 
 // Global watchdog: never let the harness hang forever.
