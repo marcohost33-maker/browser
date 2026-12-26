@@ -92,6 +92,8 @@ test('a link or directory with a temp name is not removed or followed', { skip: 
   const outside = join(await directory(), 'victim.json');
   await writePrivate(outside, Buffer.from('outside'));
   await symlink(outside, join(dir, `.root.json.tmp-${dead}-1`));
+  // The link alone first: removing a directory throws, and would hide the link.
+  assert.deepEqual(await sweepStaleTempFiles(dir), []);
   await mkdir(join(dir, `.snapshot.json.tmp-${dead}-2`));
 
   assert.deepEqual(await sweepStaleTempFiles(dir), []);

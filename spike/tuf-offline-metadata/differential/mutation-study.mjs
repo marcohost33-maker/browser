@@ -3,30 +3,34 @@
 //
 // Each mutant is one exact, anchored edit of a guard in the code under test.
 // Anchors carry no line ending, so the study works on LF and CRLF checkouts.
-// The study copies spike/tuf-offline-metadata and tests/tuf into a temporary
-// root, applies the edit there (never in the checkout) and runs the selected
-// detectors against the copy:
+// The study copies spike/tuf-offline-metadata, tests/tuf and scripts/lib into a
+// temporary root, applies the edit there (never in the checkout) and asks the
+// selected detectors about the copy:
 //
-//   unit          node --test tests/tuf/*.test.js on the copy
+//   unit          the witness: the one test that has to notice this mutant. It counts
+//                 only if an assertion in it failed (scripts/lib/mutation-verdict.js);
+//                 a test that merely threw did not say what it expected
 //   differential  corpus -> Browser oracle, every decision vs. expected_browser
 //   python        the same corpus through python_tuf_oracle.py and
 //                 compare-results.mjs, and whole refreshes through the Updater
 //                 (compare-refresh.mjs; needs --python <interpreter>)
 //
-// A mutant counts as killed only by a detector that ran to completion and
-// reported a decision or test failure. A crash (syntax error, generator or
-// oracle exit != 0, fewer unit tests than the baseline) is reported as such
-// and is NOT a kill, so a broken edit cannot pass for a detected one.
+// `detectableBy` is a claim and is checked: a mutant is `killed` when exactly the
+// detectors it names noticed it. `misattributed` means that one of them saw nothing or
+// that another one did; `crashed` that a detector gave no verdict (syntax error, oracle
+// exit != 0, a witness that threw, hung, was skipped or does not exist). Neither is a
+// kill, so a broken edit cannot pass for a detected one.
+//
+// First the unchanged source: every witness has to pass in the environment its mutant
+// gets, or no mutant is judged.
 //
 // Usage:
 //   node mutation-study.mjs <report.json> [--python <exe>]
 //        [--detectors unit,differential,python] [--mutants id,id]
 //        [--require-all]
-// Exit 1 if the baseline is not clean, an evaluated mutant survives, a mutant
-// crashes, or (with --require-all) a mutant could not be evaluated because its
-// detector was not selected.
+// Exit 1 if the baseline is not clean, an evaluated mutant is not `killed`, or (with
+// --require-all) a mutant could not be evaluated because its detector was not selected.
 
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   cpSync,
@@ -39,6 +43,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { applyEdits, isBaseline, VERDICTS } from '../../../scripts/lib/mutation-verdict.js';
+import { inParallel, runInGroup, runWitness, stopOnSignals } from '../../../scripts/lib/witness-run.mjs';
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
 const SPIKE = 'spike/tuf-offline-metadata';
@@ -53,6 +60,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: '    if (!role.keyids.includes(signature.keyid)) continue;',
     replace: '    // MUTANT: role.keyids check removed',
+    witness: { file: 'tuf-offline-hardening.test.js', test: 'timestamp signed by the snapshotA key' },
     detectableBy: ['unit', 'differential', 'python'],
   },
   {
@@ -61,6 +69,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: '    if (!role.keyids.includes(signature.keyid)) continue;',
     replace: "    if (roleName !== 'root' && !role.keyids.includes(signature.keyid)) continue; // MUTANT",
+    witness: { file: 'tuf-differential-gates.test.js', test: 'root v2 signed-by-timestampA-snapshotA-keys' },
     detectableBy: ['unit', 'differential', 'python'],
   },
   {
@@ -70,7 +79,9 @@ export const MUTANTS = Object.freeze([
     find: '  return sha256(canonicalBytes(key, limits));',
     replace: '  return sha256(Buffer.from(JSON.stringify(key), \'utf8\'));',
     // Self-consistent drift: corpus and verifier share keyIdFor, so only the
-    // independent python keyid recomputation can see it.
+    // independent python keyid recomputation can see it. The whole file is the witness
+    // that the tests of the core do NOT notice.
+    witness: { file: 'tuf-offline.test.js', test: '.' },
     detectableBy: ['python'],
   },
   // --- stateful rollback (R8 roadmap 2026-11-15): each floor has a corpus case that
@@ -81,6 +92,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: '  if (snapshotDescriptor.version < trustedVersions.snapshot) {',
     replace: '  if (false) { // MUTANT: snapshot rollback floor removed',
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'the snapshot floor is what the trusted timestamp says' },
     detectableBy: ['unit', 'differential', 'python'],
   },
   {
@@ -89,6 +101,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: '  if (targetsDescriptor.version < trustedTargetsVersion) {',
     replace: '  if (false) { // MUTANT: targets rollback floor removed',
+    witness: { file: 'tuf-offline.test.js', test: 'rejects rollback of targets metadata' },
     detectableBy: ['unit', 'differential', 'python'],
   },
   {
@@ -97,6 +110,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: '  if (metadata.signed.version < trustedVersions.timestamp) {',
     replace: '  if (false) { // MUTANT: timestamp rollback floor removed',
+    witness: { file: 'tuf-offline.test.js', test: 'rejects timestamp rollback' },
     detectableBy: ['unit', 'differential', 'python'],
   },
   // --- a signed root is published for good: refusing it locks the client out of all later ones
@@ -106,6 +120,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: "    if (typeof signature.sig !== 'string' || !ED25519_SIGNATURE.test(signature.sig)) continue;",
     replace: "    if (typeof signature.sig !== 'string' || !ED25519_SIGNATURE.test(signature.sig)) fail('INVALID_SIGNATURE', 'MUTANT');",
+    witness: { file: 'tuf-offline.test.js', test: 'a root signed by its threshold is accepted' },
     detectableBy: ['unit', 'python'],
   },
   {
@@ -114,6 +129,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: "    if (typeof signature.sig !== 'string' || !ED25519_SIGNATURE.test(signature.sig)) continue;",
     replace: "    if (typeof signature.sig !== 'string') continue; // MUTANT",
+    witness: { file: 'tuf-offline.test.js', test: 'a root signed by its threshold is accepted' },
     detectableBy: ['unit'],
   },
   {
@@ -122,6 +138,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: 'const ED25519_SIGNATURE = /^[0-9a-f]{128}$/i;',
     replace: 'const ED25519_SIGNATURE = /^[0-9a-f]{128}$/; // MUTANT',
+    witness: { file: 'tuf-offline.test.js', test: 'a root signed by its threshold is accepted' },
     detectableBy: ['unit', 'python'],
   },
   {
@@ -130,6 +147,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: "const canonicalString = (value) => `\"${value.replace(/[\"\\\\]/g, '\\\\$&')}\"`;",
     replace: 'const canonicalString = (value) => JSON.stringify(value); // MUTANT',
+    witness: { file: 'tuf-offline.test.js', test: 'canonical JSON escapes only the quote' },
     detectableBy: ['unit', 'python'],
   },
   {
@@ -138,6 +156,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: '    assertPositiveInteger(role.threshold, `${roleName}.threshold`);',
     replace: "    assertPositiveInteger(role.threshold, `${roleName}.threshold`); if (role.keyids.some((id) => !Object.hasOwn(rootSigned.keys, id))) fail('UNKNOWN_ROLE_KEY', 'MUTANT');",
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'every refresh scenario ends as the specification says' },
     detectableBy: ['unit', 'python'],
   },
   {
@@ -146,6 +165,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: '    assertPositiveInteger(role.threshold, `${roleName}.threshold`);',
     replace: "    assertPositiveInteger(role.threshold, `${roleName}.threshold`); if (role.threshold > role.keyids.length) fail('INVALID_THRESHOLD', 'MUTANT');",
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'every refresh scenario ends as the specification says' },
     detectableBy: ['unit', 'python'],
   },
   {
@@ -154,6 +174,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: '  assertValidTime(fixedStartTime);',
     replace: '  // MUTANT: the clock is not checked',
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'with an invalid clock a refresh stops' },
     detectableBy: ['unit'],
   },
   {
@@ -162,6 +183,7 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: '  if (metadata.signed?.version !== descriptor.version) {',
     replace: '  if (false) { // MUTANT: version binding removed',
+    witness: { file: 'tuf-client-cli.test.js', test: 'whose version it does not .one above.' },
     detectableBy: ['unit'],
   },
   // --- stateful client: trusted-state boundary (P2-BR59-01) ----------------
@@ -172,6 +194,7 @@ export const MUTANTS = Object.freeze([
     // The check runs inside each read attempt since BR64-02 (readSettledTrustedState).
     find: '      const metadataDir = await secureMetadataDir(requestedDir, probes.directory);',
     replace: '      const metadataDir = resolve(requestedDir); // MUTANT',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'another account cannot plant or reach trusted state' },
     detectableBy: ['unit'],
   },
   {
@@ -180,6 +203,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: 'export async function initClient(requestedDir, trustedRootPath, limits = DEFAULT_LIMITS, probes = {}) {',
     replace: 'export async function initClient(requestedDir, trustedRootPath, limits = DEFAULT_LIMITS, probes = {}) { const secureMetadataDir = async (dir) => resolve(dir); // MUTANT',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'another account cannot plant or reach trusted state' },
     detectableBy: ['unit'],
   },
   {
@@ -188,6 +212,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "  if (posix && (stat.mode & 0o022) !== 0) return 'is writable by group or others';",
     replace: "  if (posix && (stat.mode & 0o002) !== 0) return 'is writable by group or others'; // MUTANT",
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'the trusted-state boundary rule' },
     detectableBy: ['unit'],
   },
   {
@@ -196,6 +221,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "  if (uid !== null && stat.uid !== uid) return 'is owned by another account';",
     replace: '  // MUTANT: owner check removed',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'the trusted-state boundary rule' },
     detectableBy: ['unit'],
   },
   {
@@ -204,6 +230,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  if (directory ? !stat.isDirectory() : !stat.isFile()) {',
     replace: '  if (false) { // MUTANT: type rule removed',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'the trusted-state boundary rule' },
     detectableBy: ['unit'],
   },
   {
@@ -212,6 +239,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '      if (problem !== null) insecure(`ancestor directory ${ancestor}`, problem, ancestor, stat);',
     replace: '      // MUTANT: ancestor problems ignored',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'a directory above the trusted state' },
     detectableBy: ['unit'],
   },
   {
@@ -221,6 +249,7 @@ export const MUTANTS = Object.freeze([
     find: '  if ((stat.mode & 0o022) !== 0 && (stat.mode & STICKY_BIT) === 0) {',
     replace: '  if ((stat.mode & 0o022) !== 0) { // MUTANT: sticky exception removed',
     // The oracle of the whole refreshes works below the system's temporary directory.
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'the ancestor rule' },
     detectableBy: ['unit', 'python'],
   },
   {
@@ -229,6 +258,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  if ((stat.mode & 0o022) !== 0 && (stat.mode & STICKY_BIT) === 0) {',
     replace: '  if (false) { // MUTANT: ancestor write bits ignored',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'the ancestor rule' },
     detectableBy: ['unit'],
   },
   {
@@ -237,6 +267,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "  if (uid !== null && stat.uid !== uid && stat.uid !== 0) return 'is owned by another account';",
     replace: '  // MUTANT: ancestor owner check removed',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'the ancestor rule' },
     detectableBy: ['unit'],
   },
   {
@@ -245,6 +276,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    directory = join(canonicalExisting, ...missing);',
     replace: '    directory = absolute; // MUTANT',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'a directory above the trusted state' },
     detectableBy: ['unit'],
   },
   {
@@ -253,6 +285,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  const leaf = await lstatMaybe(directory);',
     replace: '  const leaf = await lstatMaybe(absolute); // MUTANT',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'the metadata directory is judged on the canonical path' },
     detectableBy: ['unit'],
   },
   {
@@ -261,6 +294,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '      const recheck = await secureMetadataDir(requestedDir);',
     replace: '      const recheck = metadataDir; // MUTANT',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'init checks the location again' },
     detectableBy: ['unit'],
   },
   {
@@ -269,6 +303,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '      if (recheck !== metadataDir) {',
     replace: '      if (false) { // MUTANT',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'init checks the location again' },
     detectableBy: ['unit'],
   },
   {
@@ -277,6 +312,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  await mkdir(parent, { recursive: true, mode: 0o700 });',
     replace: '  await mkdir(parent, { recursive: true }); // MUTANT',
+    witness: { file: 'tuf-client-trust-boundary.test.js', test: 'init checks the location again' },
     detectableBy: ['unit'],
   },
   // --- stateful client: 5.3.11 reset marker (#57/#59, C5, C6) ---------------
@@ -286,7 +322,8 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '        targets: retainedTargets?.signed.version ?? 0,',
     replace: '        targets: rollbackStateReset && targets !== null ? targets.signed.version : (retainedTargets?.signed.version ?? 0), // MUTANT',
-    detectableBy: ['unit'],
+    witness: { file: 'tuf-client-cli.test.js', test: 'the rollback reset marker resets on load' },
+    detectableBy: ['unit', 'python'],
   },
   {
     id: 'client-marker-names-new-root',
@@ -294,6 +331,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    if (timestampKeysRotated || snapshotKeysRotated) resetSince ??= nextVersion;',
     replace: '    if (timestampKeysRotated || snapshotKeysRotated || resetSince !== null) resetSince = nextVersion; // MUTANT',
+    witness: { file: 'tuf-client-cli.test.js', test: 'a pending rotation reset survives a crash' },
     detectableBy: ['unit'],
   },
   {
@@ -302,6 +340,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    } else if (markerNames !== resetSince) {',
     replace: '    } else if (false) { // MUTANT: marker never written',
+    witness: { file: 'tuf-client-cli.test.js', test: 'a crash after root.json keeps the TUF 5.3.11 rotation reset' },
     detectableBy: ['unit'],
   },
   {
@@ -310,7 +349,8 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    if (pendingSince !== null) await removeRollbackResetMarker(metadataDir, writes);',
     replace: '    // MUTANT: marker never removed',
-    detectableBy: ['unit'],
+    witness: { file: 'tuf-client-cli.test.js', test: 'a pending rotation reset survives a crash' },
+    detectableBy: ['unit', 'python'],
   },
   {
     id: 'client-marker-removed-before-targets',
@@ -318,6 +358,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "    await store('targets', targets);",
     replace: "    if (pendingSince !== null) await removeRollbackResetMarker(metadataDir, writes); await store('targets', targets); // MUTANT",
+    witness: { file: 'tuf-client-cli.test.js', test: 'a crash after the new timestamp.json keeps the reset' },
     detectableBy: ['unit'],
   },
   {
@@ -326,6 +367,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "    await store('snapshot', snapshot);",
     replace: "    if (pendingSince !== null) await removeRollbackResetMarker(metadataDir, writes); await store('snapshot', snapshot); // MUTANT",
+    witness: { file: 'tuf-client-cli.test.js', test: 'a crash after the new timestamp.json keeps the reset' },
     detectableBy: ['unit'],
   },
   // --- stateful client: every verified root is stored at once (5.3.8) --------
@@ -335,6 +377,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "    writes.push(await atomicWriteFile(rolePath(metadataDir, 'root'), bytes));",
     replace: "    if (await fetchBytes(childUrl(metadataBase, 'timestamp.json'), { maxBytes: limitValue(limits, 'metadataBytes'), allowNotFound: true }) === null) fail('HTTP_STATUS', 'MUTANT'); writes.push(await atomicWriteFile(rolePath(metadataDir, 'root'), bytes));",
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'after a failed refresh the start without a network' },
     detectableBy: ['unit', 'python'],
   },
   {
@@ -343,6 +386,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "    writes.push(await atomicWriteFile(rolePath(metadataDir, 'root'), bytes));",
     replace: "    const ahead = await fetchBytes(childUrl(metadataBase, `${nextVersion + 1}.root.json`), { maxBytes: limitValue(limits, 'metadataBytes'), allowNotFound: true }); if (ahead !== null) verifyNextRoot(candidate, parseTufMetadataBytes(ahead, limits, 'mutant'), limits); writes.push(await atomicWriteFile(rolePath(metadataDir, 'root'), bytes)); // MUTANT",
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'every refresh scenario ends as the specification says' },
     detectableBy: ['unit', 'python'],
   },
   {
@@ -351,6 +395,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    const { timestampKeysRotated, snapshotKeysRotated } = verifyNextRoot(root, candidate, limits);',
     replace: "    await atomicWriteFile(rolePath(metadataDir, 'root'), bytes); const { timestampKeysRotated, snapshotKeysRotated } = verifyNextRoot(root, candidate, limits); // MUTANT",
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'every refresh scenario ends as the specification says' },
     detectableBy: ['unit', 'python'],
   },
   {
@@ -359,6 +404,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    } else if (markerNames !== resetSince) {',
     replace: "    } else if (markerNames !== resetSince) { await atomicWriteFile(rolePath(metadataDir, 'root'), bytes); // MUTANT",
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'a key added to the timestamp role resets the floors' },
     detectableBy: ['unit'],
   },
   {
@@ -367,6 +413,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    if (timestampKeysRotated || snapshotKeysRotated) resetSince ??= nextVersion;',
     replace: '    if (timestampKeysRotated || snapshotKeysRotated) resetSince = nextVersion; // MUTANT',
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'a second rotation does not take over the reset' },
     detectableBy: ['unit'],
   },
   {
@@ -375,6 +422,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    if (resetSince === null) {',
     replace: '    if (false) { // MUTANT',
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'a marker whose root never went down' },
     detectableBy: ['unit'],
   },
   // --- stateful client: verify before the next request, store the chain together --
@@ -384,6 +432,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "  const timestamp = await fetchRole('timestamp');",
     replace: "  const timestamp = await fetchRole('timestamp'); await fetchRole('snapshot', timestamp.metadata.signed.meta['snapshot.json'].version).catch(() => {}); // MUTANT",
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'nothing is requested that only an unverified file named' },
     detectableBy: ['unit'],
   },
   {
@@ -392,6 +441,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "    const snapshot = await fetchRole('snapshot', snapshotDescriptor.version);",
     replace: "    const snapshot = await fetchRole('snapshot', snapshotDescriptor.version); await fetchRole('targets', snapshot.metadata.signed.meta['targets.json'].version).catch(() => {}); // MUTANT",
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'nothing is requested that only an unverified file named' },
     detectableBy: ['unit'],
   },
   {
@@ -400,6 +450,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "    const snapshot = await fetchRole('snapshot', snapshotDescriptor.version);",
     replace: "    if (!resumed) await store('timestamp', timestamp); const snapshot = await fetchRole('snapshot', snapshotDescriptor.version); // MUTANT",
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'a mirror that withholds a snapshot' },
     detectableBy: ['unit'],
   },
   {
@@ -408,6 +459,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "          timestamp?.signed.meta?.['snapshot.json']?.version ?? 0,",
     replace: '          0, // MUTANT',
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'the snapshot floor is what the trusted timestamp says' },
     detectableBy: ['unit'],
   },
   {
@@ -416,6 +468,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    if (pendingSince === null) {',
     replace: '    if (pendingSince === null) { const removeRollbackResetMarker = async () => {}; // MUTANT',
+    witness: { file: 'tuf-client-cli.test.js', test: 'a complete refresh without a reset clears a stale marker' },
     detectableBy: ['unit'],
   },
   {
@@ -424,6 +477,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    } else if (local.rollbackStateReset.resetPendingSinceRoot === null) {',
     replace: '    } else if (false) { // MUTANT',
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'a reset without a marker' },
     detectableBy: ['unit'],
   },
   {
@@ -432,6 +486,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  const local = rootUpdate.rootBytes === null ? before : await loadTrustedState(metadataDir, limits);',
     replace: '  const local = before; // MUTANT',
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'every refresh scenario ends as the specification says' },
     detectableBy: ['unit', 'python'],
   },
   {
@@ -440,6 +495,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  const stored = { root: rootUpdate.rootBytes ?? undefined };',
     replace: '  const stored = {}; // MUTANT',
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'a root changed after it was stored' },
     detectableBy: ['unit'],
   },
   {
@@ -448,7 +504,8 @@ export const MUTANTS = Object.freeze([
     file: `${SPIKE}/tuf-offline.js`,
     find: "  assertNotExpired(root.signed.expires, now, 'root');",
     replace: '  // MUTANT: expiry of the final root ignored',
-    detectableBy: ['unit', 'differential', 'python'],
+    witness: { file: 'tuf-refresh-scenarios.test.js', test: 'every refresh scenario ends as the specification says' },
+    detectableBy: ['unit', 'python'],
   },
   {
     id: 'client-read-identity-ignored',
@@ -456,6 +513,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    if (!sameObject(before, opened)) {',
     replace: '    if (false) { // MUTANT',
+    witness: { file: 'tuf-client-read-once.test.js', test: 'another regular file renamed in after the check' },
     detectableBy: ['unit'],
   },
   {
@@ -464,6 +522,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  return left.dev === right.dev && left.ino === right.ino;',
     replace: '  return left.dev === right.dev; // MUTANT',
+    witness: { file: 'tuf-client-read-once.test.js', test: 'another regular file renamed in after the check' },
     detectableBy: ['unit'],
   },
   {
@@ -472,6 +531,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "    checkEntry(opened, 'on the open descriptor');",
     replace: '    // MUTANT: no check on the descriptor',
+    witness: { file: 'tuf-client-read-once.test.js', test: 'rights opened up after the check' },
     detectableBy: ['unit'],
   },
   {
@@ -480,6 +540,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    if (contentStamp(after) !== contentStamp(opened)) {',
     replace: '    if (false) { // MUTANT',
+    witness: { file: 'tuf-client-read-once.test.js', test: 'a file changed in place while it is read' },
     detectableBy: ['unit'],
   },
   {
@@ -488,6 +549,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  return `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;',
     replace: '  return `${stat.size}:${stat.mtimeNs}`; // MUTANT',
+    witness: { file: 'tuf-client-read-once.test.js', test: 'a status change alone during the read' },
     detectableBy: ['unit'],
   },
   {
@@ -496,6 +558,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    return bytes;',
     replace: '    return await readFile(path); // MUTANT',
+    witness: { file: 'tuf-client-read-once.test.js', test: 'reading past the limit yields' },
     detectableBy: ['unit'],
   },
   {
@@ -504,6 +567,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  if (directoryAfter === null || !sameObject(directoryBefore, directoryAfter)) {',
     replace: '  if (false) { // MUTANT',
+    witness: { file: 'tuf-client-read-once.test.js', test: 'a metadata directory swapped between two role files' },
     detectableBy: ['unit'],
   },
   {
@@ -512,6 +576,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    if (bytes !== undefined && readBack.sha256[role] !== sha256(bytes)) {',
     replace: '    if (false) { // MUTANT',
+    witness: { file: 'tuf-client-read-once.test.js', test: 'a valid but different chain on disk' },
     detectableBy: ['unit'],
   },
   {
@@ -520,6 +585,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  if (state.rollbackStateReset !== null || state.targetsUnpinned',
     replace: '  if (false // MUTANT',
+    witness: { file: 'tuf-client-read-once.test.js', test: 'a chain broken on disk after the run' },
     detectableBy: ['unit'],
   },
   {
@@ -528,6 +594,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  const { state: local } = await loadVerifiedChain(metadataDir, now, limits);',
     replace: '  const local = await loadTrustedState(metadataDir, limits); // MUTANT',
+    witness: { file: 'tuf-client-read-once.test.js', test: 'a download authorises only from a chain' },
     detectableBy: ['unit'],
   },
   {
@@ -536,6 +603,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  const rollbackStateReset = rotatedOut.length > 0 || resetPendingSinceRoot !== null;',
     replace: '  const rollbackStateReset = rotatedOut.length > 0; // MUTANT',
+    witness: { file: 'tuf-client-cli.test.js', test: 'the rollback reset marker resets on load' },
     detectableBy: ['unit'],
   },
   // --- process kills (BR64-04): judged by tests/tuf/tuf-client-process-kill.test.js,
@@ -546,6 +614,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    await rename(tempPath, path);',
     replace: "    { const target = await open(path, 'w', 0o600); await target.writeFile(data); await target.sync(); await target.close(); await unlink(tempPath); } // MUTANT",
+    witness: { file: 'tuf-client-process-kill.test.js', test: 'process kill before every refresh step .*scenario 1' },
     env: { BROWSER_TUF_KILL_MATRIX: '1' },
     detectableBy: ['unit'],
   },
@@ -555,6 +624,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  const staleTempsRemoved = await sweepStaleTempFiles(metadataDir);',
     replace: '  const staleTempsRemoved = []; // MUTANT',
+    witness: { file: 'tuf-client-process-kill.test.js', test: 'process kill before every refresh step .*scenario 1' },
     env: { BROWSER_TUF_KILL_MATRIX: '1' },
     detectableBy: ['unit'],
   },
@@ -566,6 +636,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    const staleTempsRemoved = await sweepStaleTargetTemps(outputPath);',
     replace: '    const staleTempsRemoved = []; // MUTANT',
+    witness: { file: 'tuf-client-download-kill.test.js', test: 'process kill before every download step .*scenario 1' },
     env: { BROWSER_TUF_KILL_MATRIX: '1' },
     detectableBy: ['unit'],
   },
@@ -575,6 +646,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    return await sweepStaleTemps(dirname(outputPath), new RegExp(`^\\\\.${file}\\\\.tmp-(\\\\d+)-\\\\d+$`));',
     replace: '    return await sweepStaleTemps(dirname(outputPath), /^\\..+\\.tmp-(\\d+)-\\d+$/); // MUTANT',
+    witness: { file: 'tuf-client-target-cache.test.js', test: 'a download removes the temps a killed download left' },
     detectableBy: ['unit'],
   },
   {
@@ -583,6 +655,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: 'const CACHED_TARGET_READ_FLAGS = TRUSTED_READ_FLAGS;',
     replace: 'const CACHED_TARGET_READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0); // MUTANT',
+    witness: { file: 'tuf-client-target-cache.test.js', test: 'a link at the output path is never a cache hit' },
     detectableBy: ['unit'],
   },
   {
@@ -593,6 +666,7 @@ export const MUTANTS = Object.freeze([
     // The FIFO test runs the download in a child with a hard time limit, so this
     // is a failed test and not a hung suite.
     replace: 'const CACHED_TARGET_READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0); // MUTANT',
+    witness: { file: 'tuf-client-target-cache.test.js', test: 'a FIFO at the output path' },
     detectableBy: ['unit'],
   },
   {
@@ -601,6 +675,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    const bytes = await readAtMost(handle, length);',
     replace: '    const bytes = await handle.readFile(); // MUTANT',
+    witness: { file: 'tuf-client-target-cache.test.js', test: 'a huge file at the output path' },
     detectableBy: ['unit'],
   },
   {
@@ -609,6 +684,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    if (!Number.isSafeInteger(pid) || pid < 1 || processMayBeAlive(pid)) continue;',
     replace: '    if (!Number.isSafeInteger(pid) || pid < 1) continue; // MUTANT',
+    witness: { file: 'tuf-client-stale-temps.test.js', test: 'a temp of a running process is never removed' },
     detectableBy: ['unit'],
   },
   {
@@ -617,6 +693,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    if (entry === null || !entry.isFile()) continue;',
     replace: '    if (entry === null) continue; // MUTANT',
+    witness: { file: 'tuf-client-stale-temps.test.js', test: 'a link or directory with a temp name' },
     detectableBy: ['unit'],
   },
   {
@@ -625,6 +702,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '        error.details = { ...(error.details ?? {}), attempts: attempt };',
     replace: '        return { metadataDir: resolve(requestedDir), ...(await readTrustedRoleFiles(resolve(requestedDir), limits)), attempts: attempt }; // MUTANT',
+    witness: { file: 'tuf-client-read-retry.test.js', test: 'a change on every attempt fails closed' },
     detectableBy: ['unit'],
   },
   {
@@ -633,6 +711,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "      if (error?.code !== 'LOCAL_STATE_CHANGED') throw error;",
     replace: "      if (error?.code !== 'LOCAL_STATE_CHANGED' && error?.code !== 'INSECURE_LOCAL_STATE') throw error; // MUTANT",
+    witness: { file: 'tuf-client-read-retry.test.js', test: 'an insecure object is refused on the first attempt' },
     detectableBy: ['unit'],
   },
   {
@@ -641,6 +720,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '      const metadataDir = await secureMetadataDir(requestedDir, probes.directory);',
     replace: '      const metadataDir = attempt > 1 ? resolve(requestedDir) : await secureMetadataDir(requestedDir, probes.directory); // MUTANT',
+    witness: { file: 'tuf-client-read-retry.test.js', test: 'a retry re-checks a directory' },
     detectableBy: ['unit'],
   },
   // --- power loss (BR64-04): a process kill keeps the page cache, so no SIGKILL state
@@ -652,6 +732,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    await handle.writeFile(data);',
     replace: '    await handle.writeFile(data); handle.sync = async () => {}; // MUTANT',
+    witness: { file: 'tuf-client-power-loss.test.js', test: 'every power-loss state of a refresh .*scenario 1' },
     env: { BROWSER_TUF_KILL_MATRIX: '1' },
     detectableBy: ['unit'],
   },
@@ -661,6 +742,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    directorySyncs.push({ path: resolve(parent), synced: await syncDirectory(parent) });',
     replace: '    directorySyncs.push({ path: resolve(parent), synced: true }); // MUTANT',
+    witness: { file: 'tuf-client-power-loss.test.js', test: 'every power-loss state of a refresh .*scenario 1' },
     env: { BROWSER_TUF_KILL_MATRIX: '1' },
     detectableBy: ['unit'],
   },
@@ -670,6 +752,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    directorySynced: await syncDirectory(metadataDir),',
     replace: '    directorySynced: true, // MUTANT',
+    witness: { file: 'tuf-client-power-loss.test.js', test: 'every power-loss state of a refresh .*scenario 2' },
     env: { BROWSER_TUF_KILL_MATRIX: '1' },
     detectableBy: ['unit'],
   },
@@ -682,6 +765,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '    await handle.sync();\n    await handle.close();\n    handle = null;\n',
     replace: '    try { await handle.sync(); } catch { await handle.sync(); } // MUTANT\n    await handle.close();\n    handle = null;\n',
+    witness: { file: 'tuf-client-io-error.test.js', test: 'an I/O error at any refresh step .*scenario 1' },
     env: { BROWSER_TUF_IO_MATRIX: '1' },
     detectableBy: ['unit'],
   },
@@ -691,6 +775,7 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "    if (process.platform === 'win32'\n        && ['EPERM', 'EISDIR', 'EINVAL', 'ENOTSUP'].includes(error?.code)) {",
     replace: '    if (true) { // MUTANT',
+    witness: { file: 'tuf-client-io-error.test.js', test: 'an I/O error at any refresh step .*scenario 1' },
     env: { BROWSER_TUF_IO_MATRIX: '1' },
     detectableBy: ['unit'],
   },
@@ -700,12 +785,18 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: "    if (typeof error?.code !== 'string') throw error;",
     replace: '    throw error; // MUTANT',
+    witness: { file: 'tuf-client-process-kill.test.js', test: 'process kill before every refresh step .*scenario 1' },
     env: { BROWSER_TUF_KILL_MATRIX: '1' },
     detectableBy: ['unit'],
   },
 ]);
 
-function parseArgs(argv) {
+// Per program. The slowest witness (a kill matrix) needs about half a minute alone.
+const TIME_LIMIT_MS = 300_000;
+
+const COPIED = ['package.json', 'scripts/lib', SPIKE, 'tests/tuf'];
+
+function parseArgs(argv, mutants) {
   const options = {
     report: null,
     python: null,
@@ -738,7 +829,7 @@ function parseArgs(argv) {
     throw new Error('the python detector needs --python <interpreter>');
   }
   if (options.detectors.length === 0) throw new Error('no detector selected');
-  const known = new Set(MUTANTS.map((mutant) => mutant.id));
+  const known = new Set(mutants.map((mutant) => mutant.id));
   for (const id of options.mutants ?? []) {
     if (!known.has(id)) throw new Error(`unknown mutant ${id}`);
   }
@@ -747,77 +838,56 @@ function parseArgs(argv) {
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-// A nested `node --test` inherits NODE_TEST_CONTEXT from a parent test run and
-// would then report to the parent instead of printing its own TAP summary.
-// BROWSER_TUF_MUTATION_STUDY lets the copied tests skip the tests that run this
-// study themselves, so a mutant is judged by the suite, not by a nested study.
-function childEnv(extra = {}) {
-  const env = { ...process.env, BROWSER_TUF_MUTATION_STUDY: '1', ...extra };
+// BROWSER_TUF_MUTATION_STUDY lets the copied tests skip the tests that run this study
+// themselves, and the matrices no mutant of the run asks for.
+const STUDY_ENV = Object.freeze({ BROWSER_TUF_MUTATION_STUDY: '1' });
+
+/** Run a program of the differential in the copy; a hang is a crash with its own name. */
+async function run(command, args, root) {
+  const env = { ...process.env, ...STUDY_ENV };
   delete env.NODE_TEST_CONTEXT;
-  return env;
-}
-
-function run(command, args, cwd, extraEnv = {}) {
-  const result = spawnSync(command, args, {
-    cwd,
-    env: childEnv(extraEnv),
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
+  const result = await runInGroup(command, args, {
+    cwd: root, env, timeLimitMs: TIME_LIMIT_MS, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  if (result.error) throw result.error;
-  return result;
+  return { ...result, stderr: result.timedOut ? `timed out after ${TIME_LIMIT_MS} ms` : result.stderr.slice(-2000) };
 }
 
-function makeCopy() {
+/** Do `work` in a copy of the sources, with the edit of `mutant` applied if there is one. */
+async function inCopy(mutant, work) {
   const root = mkdtempSync(join(tmpdir(), 'browser-tuf-mutation-'));
-  for (const path of [SPIKE, 'tests/tuf']) {
-    cpSync(join(REPO, path), join(root, path), { recursive: true });
+  try {
+    for (const path of COPIED) cpSync(join(REPO, path), join(root, path), { recursive: true });
+    if (mutant === null) return await work(root, null);
+    const path = join(root, mutant.file);
+    const source = readFileSync(path, 'utf8');
+    const mutated = applyEdits(source, [{ from: mutant.find, to: mutant.replace }]);
+    if (mutated === null) {
+      throw new Error(`mutant ${mutant.id}: the anchor does not occur exactly once in ${mutant.file}, or changes nothing`);
+    }
+    writeFileSync(path, mutated);
+    return await work(root, { original_sha256: sha256(source), mutated_sha256: sha256(mutated) });
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
-  return root;
 }
 
-function applyMutant(root, mutant) {
-  const path = join(root, mutant.file);
-  const source = readFileSync(path, 'utf8');
-  const occurrences = source.split(mutant.find).length - 1;
-  if (occurrences !== 1) {
-    throw new Error(
-      `mutant ${mutant.id}: anchor occurs ${occurrences} times in ${mutant.file}, expected exactly 1`,
-    );
-  }
-  const mutated = source.replace(mutant.find, mutant.replace);
-  writeFileSync(path, mutated);
-  return { original_sha256: sha256(source), mutated_sha256: sha256(mutated) };
-}
+const runUnit = (root, { witness, env }) => runWitness({
+  root,
+  file: `tests/tuf/${witness.file}`,
+  pattern: witness.test,
+  env: { ...STUDY_ENV, ...env },
+  timeLimitMs: TIME_LIMIT_MS,
+});
 
-function tapCount(stdout, name) {
-  const match = new RegExp(`^# ${name} (\\d+)$`, 'm').exec(stdout);
-  return match ? Number(match[1]) : null;
-}
-
-function unitDetector(root, extraEnv = {}) {
-  const result = run(
-    process.execPath,
-    ['--test', '--test-reporter=tap', 'tests/tuf/*.test.js'],
-    root,
-    extraEnv,
-  );
-  return {
-    exit: result.status,
-    tests: tapCount(result.stdout, 'tests'),
-    fail: tapCount(result.stdout, 'fail'),
-    // Top-level TAP lines only: the names of the tests that caught the mutant.
-    failed_tests: [...result.stdout.matchAll(/^not ok \d+ - (.+)$/gm)].map((match) => match[1]),
-  };
-}
-
-function differentialDetector(root, work, python) {
+async function runDifferential(root, python) {
+  const work = join(root, 'out');
+  mkdirSync(work, { recursive: true });
   const corpus = join(work, 'corpus.json');
   const browser = join(work, 'browser-results.json');
-  const generated = run(process.execPath, [`${DIFF}/generate-corpus.mjs`, corpus], root);
-  if (generated.status !== 0) return { crashed: 'generate-corpus', stderr: generated.stderr.slice(-2000) };
-  const oracle = run(process.execPath, [`${DIFF}/browser-oracle.mjs`, corpus, browser], root);
-  if (oracle.status !== 0) return { crashed: 'browser-oracle', stderr: oracle.stderr.slice(-2000) };
+  const generated = await run(process.execPath, [`${DIFF}/generate-corpus.mjs`, corpus], root);
+  if (generated.exitCode !== 0) return { crashed: 'generate-corpus', stderr: generated.stderr };
+  const oracle = await run(process.execPath, [`${DIFF}/browser-oracle.mjs`, corpus, browser], root);
+  if (oracle.exitCode !== 0) return { crashed: 'browser-oracle', stderr: oracle.stderr };
 
   const cases = JSON.parse(readFileSync(corpus, 'utf8')).cases;
   const decisions = new Map(
@@ -831,9 +901,9 @@ function differentialDetector(root, work, python) {
 
   const pythonResults = join(work, 'python-tuf-results.json');
   const comparison = join(work, 'comparison.json');
-  const pyRun = run(python, [`${DIFF}/python_tuf_oracle.py`, corpus, pythonResults], root);
-  if (pyRun.status !== 0) return { ...out, crashed: 'python-tuf-oracle', stderr: pyRun.stderr.slice(-2000) };
-  const compared = run(
+  const pyRun = await run(python, [`${DIFF}/python_tuf_oracle.py`, corpus, pythonResults], root);
+  if (pyRun.exitCode !== 0) return { ...out, crashed: 'python-tuf-oracle', stderr: pyRun.stderr };
+  const compared = await run(
     process.execPath,
     [`${DIFF}/compare-results.mjs`, corpus, browser, pythonResults, comparison],
     root,
@@ -842,13 +912,13 @@ function differentialDetector(root, work, python) {
   try {
     report = JSON.parse(readFileSync(comparison, 'utf8'));
   } catch {
-    return { ...out, crashed: 'compare-results', stderr: compared.stderr.slice(-2000) };
+    return { ...out, crashed: 'compare-results', stderr: compared.stderr };
   }
-  const refresh = refreshComparison(root, work, python);
+  const refresh = await compareRefreshes(root, work, python);
   if (refresh.crashed) return { ...out, ...refresh };
   return {
     ...out,
-    compare_exit: compared.status,
+    compare_exit: compared.exitCode,
     compare_failures: report.summary.failures,
     keyid_mismatches: report.keyid_check?.mismatches?.length ?? null,
     refresh_failures: refresh.failures,
@@ -856,7 +926,7 @@ function differentialDetector(root, work, python) {
 }
 
 /** Whole refreshes, client against client (compare-refresh.mjs). */
-function refreshComparison(root, work, python) {
+async function compareRefreshes(root, work, python) {
   const [corpus, browser, reference, comparison] = ['corpus', 'browser', 'python', 'comparison']
     .map((name) => join(work, `refresh-${name}.json`));
   for (const [stage, command, script, ...args] of [
@@ -864,41 +934,40 @@ function refreshComparison(root, work, python) {
     ['browser-refresh-oracle', process.execPath, 'browser-refresh-oracle.mjs', corpus, browser],
     ['python-tuf-refresh-oracle', python, 'python_tuf_refresh_oracle.py', corpus, reference],
   ]) {
-    const result = run(command, [`${DIFF}/${script}`, ...args], root);
-    if (result.status !== 0) return { crashed: stage, stderr: result.stderr.slice(-2000) };
+    const result = await run(command, [`${DIFF}/${script}`, ...args], root);
+    if (result.exitCode !== 0) return { crashed: stage, stderr: result.stderr };
   }
-  const compared = run(process.execPath, [`${DIFF}/compare-refresh.mjs`, corpus, browser, reference, comparison], root);
+  const compared = await run(process.execPath, [`${DIFF}/compare-refresh.mjs`, corpus, browser, reference, comparison], root);
   try {
     return { failures: JSON.parse(readFileSync(comparison, 'utf8')).failures };
   } catch {
-    return { crashed: 'compare-refresh', stderr: compared.stderr.slice(-2000) };
+    return { crashed: 'compare-refresh', stderr: compared.stderr };
   }
 }
 
-function evaluate(root, options, baseline, extraEnv = {}) {
+/** Ask the selected detectors about the copy at `root`: what they said, who noticed, who broke. */
+async function detect(root, options, mutant) {
   const detectors = {};
   const kills = [];
   const crashes = [];
-  if (options.detectors.includes('unit')) {
-    const unit = unitDetector(root, extraEnv);
-    detectors.unit = unit;
-    if (unit.tests === null || unit.fail === null || (baseline && unit.tests !== baseline.unit.tests)) {
-      crashes.push('unit');
-    } else if (unit.fail > 0) {
-      kills.push('unit');
-    }
+  if (mutant !== null && options.detectors.includes('unit')) {
+    detectors.unit = await runUnit(root, mutant);
+    if (detectors.unit.verdict === VERDICTS.KILLED) kills.push('unit');
+    // ERROR-ONLY, TIMEOUT and the like: something went wrong, no test said what it expected.
+    else if (detectors.unit.verdict !== VERDICTS.SURVIVED) crashes.push('unit');
   }
   const wantsDifferential = options.detectors.includes('differential');
   const wantsPython = options.detectors.includes('python');
   if (wantsDifferential || wantsPython) {
-    const work = join(root, 'out');
-    mkdirSync(work, { recursive: true });
-    const diff = differentialDetector(root, work, wantsPython ? options.python : null);
+    const diff = await runDifferential(root, wantsPython ? options.python : null);
     if (diff.crashed) {
       crashes.push(diff.crashed);
+      detectors.crash = { stage: diff.crashed, stderr: diff.stderr };
     } else {
-      if (wantsDifferential) detectors.differential = { cases: diff.cases, browser_mismatches: diff.browser_mismatches };
-      if (wantsDifferential && diff.browser_mismatches.length > 0) kills.push('differential');
+      if (wantsDifferential) {
+        detectors.differential = { cases: diff.cases, browser_mismatches: diff.browser_mismatches };
+        if (diff.browser_mismatches.length > 0) kills.push('differential');
+      }
       if (wantsPython) {
         detectors.python = {
           compare_exit: diff.compare_exit,
@@ -910,94 +979,116 @@ function evaluate(root, options, baseline, extraEnv = {}) {
         if (decisions || diff.refresh_failures.length > 0) kills.push('python');
       }
     }
-    if (diff.crashed) detectors.crash = { stage: diff.crashed, stderr: diff.stderr };
   }
   return { detectors, kills, crashes };
 }
 
-export function main(argv = process.argv.slice(2)) {
-  const options = parseArgs(argv);
-  const selected = MUTANTS.filter((mutant) => !options.mutants || options.mutants.includes(mutant.id));
+/**
+ * The status of one mutant. `detectableBy` is a claim about every detector, so it is
+ * checked in both directions: a detector that is named and sees nothing, and one that
+ * sees the mutant and is not named, are both a wrong claim.
+ */
+function statusOf({ detectableBy }, selected, { kills, crashes }) {
+  if (crashes.length > 0) return 'crashed';
+  if (kills.length === 0) return 'survived';
+  const claimed = selected.filter((detector) => detectableBy.includes(detector));
+  return claimed.length === kills.length && claimed.every((detector) => kills.includes(detector))
+    ? 'killed'
+    : 'misattributed';
+}
+
+const witnessKey = ({ witness, env = {} }) => JSON.stringify([witness.file, witness.test, env]);
+
+/** The unchanged source: every witness that will be asked has to pass, and so has the differential. */
+async function judgeBaseline(options, evaluated) {
+  const asked = options.detectors.includes('unit')
+    ? [...new Map(evaluated.map((mutant) => [witnessKey(mutant), mutant])).values()]
+    : [];
+  const [differential, ...units] = await inParallel(
+    [null, ...asked],
+    (mutant) => inCopy(null, (root) => (mutant === null ? detect(root, options, null) : runUnit(root, mutant))),
+  );
+  const unit = asked.map((mutant, index) => ({ witness: mutant.witness, env: mutant.env ?? {}, ...units[index] }));
+  // No corpus case would make the comparison vacuous.
+  const compared = differential.detectors.differential === undefined || differential.detectors.differential.cases > 0;
+  const clean = compared && differential.crashes.length === 0 && differential.kills.length === 0 && unit.every(isBaseline);
+  return { clean, ...differential, unit };
+}
+
+export async function main(argv = process.argv.slice(2), mutants = MUTANTS) {
+  const options = parseArgs(argv, mutants);
+  const selected = mutants.filter((mutant) => !options.mutants || options.mutants.includes(mutant.id));
+  const evaluable = (mutant) => mutant.detectableBy.some((detector) => options.detectors.includes(detector));
   const report = {
-    schema_version: 1,
+    schema_version: 2,
     node: process.version,
     detectors: options.detectors,
-    sources: {},
-    baseline: null,
+    sources: Object.fromEntries([...new Set(mutants.map((mutant) => mutant.file))]
+      .map((file) => [file, sha256(readFileSync(join(REPO, file)))])),
+    baseline: await judgeBaseline(options, selected.filter(evaluable)),
     mutants: [],
-    summary: null,
+    summary: { baseline_clean: false },
   };
-
-  const baseRoot = makeCopy();
-  try {
-    for (const mutant of MUTANTS) {
-      report.sources[mutant.file] ??= sha256(readFileSync(join(baseRoot, mutant.file)));
+  const write = () => writeFileSync(options.report, `${JSON.stringify(report, null, 2)}\n`);
+  if (!report.baseline.clean) {
+    write();
+    console.error('baseline is not clean; no mutant evaluated');
+    for (const { witness, verdict } of report.baseline.unit.filter((row) => !isBaseline(row))) {
+      console.error(`${verdict} ${witness.file}: ${witness.test}`);
     }
-    const baseline = evaluate(baseRoot, options, null);
-    // An empty run (no unit test or no corpus case found) would make every
-    // mutant look like a survivor or, worse, make the study vacuous.
-    const ran = (!baseline.detectors.unit || baseline.detectors.unit.tests > 0)
-      && (!baseline.detectors.differential || baseline.detectors.differential.cases > 0);
-    const clean = ran && baseline.crashes.length === 0 && baseline.kills.length === 0;
-    report.baseline = { clean, ...baseline };
-    if (!clean) {
-      report.summary = { baseline_clean: false };
-      writeFileSync(options.report, `${JSON.stringify(report, null, 2)}\n`);
-      console.error('baseline is not clean; no mutant evaluated');
-      return 1;
-    }
-
-    for (const mutant of selected) {
-      const evaluable = mutant.detectableBy.some((d) => options.detectors.includes(d));
-      const entry = {
-        id: mutant.id,
-        description: mutant.description,
-        file: mutant.file,
-        detectable_by: mutant.detectableBy,
-        ...(mutant.env ? { env: mutant.env } : {}),
-      };
-      if (!evaluable) {
-        report.mutants.push({ ...entry, status: 'not-evaluated' });
-        continue;
-      }
-      const root = makeCopy();
-      try {
-        Object.assign(entry, applyMutant(root, mutant));
-        const result = evaluate(root, options, baseline.detectors, mutant.env ?? {});
-        let status = 'survived';
-        if (result.crashes.length > 0) status = 'crashed';
-        else if (result.kills.length > 0) status = 'killed';
-        report.mutants.push({ ...entry, status, killed_by: result.kills, crashes: result.crashes, detectors: result.detectors });
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    }
-  } finally {
-    rmSync(baseRoot, { recursive: true, force: true });
+    return 1;
   }
 
-  const count = (status) => report.mutants.filter((m) => m.status === status).length;
+  report.mutants = await inParallel(selected, async (mutant) => {
+    const entry = {
+      id: mutant.id,
+      description: mutant.description,
+      file: mutant.file,
+      witness: mutant.witness,
+      detectable_by: mutant.detectableBy,
+      ...(mutant.env ? { env: mutant.env } : {}),
+    };
+    if (!evaluable(mutant)) return { ...entry, status: 'not-evaluated' };
+    return inCopy(mutant, async (root, digests) => {
+      const result = await detect(root, options, mutant);
+      return {
+        ...entry,
+        ...digests,
+        status: statusOf(mutant, options.detectors, result),
+        killed_by: result.kills,
+        crashes: result.crashes,
+        detectors: result.detectors,
+      };
+    });
+  });
+
+  const count = (status) => report.mutants.filter((mutant) => mutant.status === status).length;
   report.summary = {
     baseline_clean: true,
     mutants: report.mutants.length,
     killed: count('killed'),
     survived: count('survived'),
+    misattributed: count('misattributed'),
     crashed: count('crashed'),
     not_evaluated: count('not-evaluated'),
   };
-  writeFileSync(options.report, `${JSON.stringify(report, null, 2)}\n`);
+  write();
   for (const mutant of report.mutants) {
-    console.log(`${mutant.status.toUpperCase()} ${mutant.id}${mutant.killed_by?.length ? ` by ${mutant.killed_by.join('+')}` : ''}`);
+    const by = mutant.killed_by?.length ? ` by ${mutant.killed_by.join('+')}` : '';
+    const claim = mutant.status === 'misattributed' ? `, claimed ${mutant.detectable_by.join('+')}` : '';
+    const broken = mutant.crashes?.length ? ` (${mutant.crashes.join(', ')}${mutant.detectors.unit ? `; unit ${mutant.detectors.unit.verdict}` : ''})` : '';
+    console.log(`${mutant.status.toUpperCase()} ${mutant.id}${by}${claim}${broken}`);
   }
   console.log(JSON.stringify(report.summary));
 
-  const failed = report.summary.survived > 0
-    || report.summary.crashed > 0
-    || report.summary.mutants === 0
+  const evaluated = report.summary.mutants - report.summary.not_evaluated;
+  const failed = report.summary.mutants === 0
+    || report.summary.killed !== evaluated
     || (options.requireAll && report.summary.not_evaluated > 0);
   return failed ? 1 : 0;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  process.exitCode = main();
+  stopOnSignals();
+  process.exitCode = await main();
 }

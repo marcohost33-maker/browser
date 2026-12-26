@@ -13,13 +13,13 @@
 //
 // Every run works on a copy in the temporary directory; the checkout is only read.
 
-import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
-import { applyEdits, isBaseline, judgeRun, VERDICTS } from '../../../scripts/lib/mutation-verdict.js';
+import { applyEdits, isBaseline, VERDICTS } from '../../../scripts/lib/mutation-verdict.js';
+import { inParallel, runWitness, stopOnSignals } from '../../../scripts/lib/witness-run.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repository = path.resolve(here, '..', '..', '..');
@@ -350,61 +350,16 @@ const copied = [
 
 const editsOf = (mutation) => mutation.edits ?? [{ from: mutation.from, to: mutation.to }];
 
-/** Run one test file against `text` as the store, in a copy of its own. */
-function run(text, { test, pattern }) {
+/** Judge the witness of one mutation against `text` as the store, in a copy of its own. */
+async function run(text, { test, pattern }) {
   const root = mkdtempSync(path.join(tmpdir(), 'activation-mutation-'));
-  return new Promise((resolve, reject) => {
+  try {
     for (const name of copied) cpSync(path.join(repository, name), path.join(root, name), { recursive: true });
     writeFileSync(path.join(root, SOURCE), text);
-    const eventFile = path.join(root, 'events.jsonl');
-    const env = { ...process.env };
-    // Set by a surrounding `node --test`; the child would then report to that one.
-    delete env.NODE_TEST_CONTEXT;
-    const reporter = pathToFileURL(path.join(repository, 'scripts/lib/test-event-reporter.mjs')).href;
-    const child = spawn(process.execPath, [
-      '--test', '--test-name-pattern', pattern,
-      `--test-reporter=${reporter}`, `--test-reporter-destination=${eventFile}`,
-      test,
-      // Its own group on POSIX: node --test starts another process per file, and a
-      // mutant that hangs would leave that one behind.
-    ], { cwd: root, env, stdio: 'ignore', detached: process.platform !== 'win32' });
-    const stop = () => {
-      try {
-        if (process.platform === 'win32') child.kill('SIGKILL');
-        else process.kill(-child.pid, 'SIGKILL');
-      } catch (error) {
-        if (error.code !== 'ESRCH') throw error;
-      }
-    };
-    running.add(stop);
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; stop(); }, TIME_LIMIT_MS);
-    child.once('error', reject);
-    child.once('close', (exitCode) => {
-      clearTimeout(timer);
-      running.delete(stop);
-      const events = existsSync(eventFile)
-        ? readFileSync(eventFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
-        : [];
-      resolve(judgeRun({ events, witness: pattern, exitCode, timedOut }));
-    });
-  }).finally(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
-}
-
-const running = new Set();
-
-async function inParallel(items, work) {
-  const results = new Array(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      results[index] = await work(items[index]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(items.length, availableParallelism()) }, worker));
-  return results;
+    return await runWitness({ root, file: test, pattern, timeLimitMs: TIME_LIMIT_MS });
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
 }
 
 /** Judge every mutation. The unchanged source comes first: a red test proves nothing. */
@@ -424,12 +379,7 @@ export async function checkMutations(mutations = MUTATIONS, text = readFileSync(
 }
 
 async function main() {
-  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
-    process.once(signal, () => {
-      for (const stop of running) stop();
-      process.exit(code);
-    });
-  }
+  stopOnSignals();
   const rows = await checkMutations();
   for (const row of rows) {
     process.stdout.write(`${row.verdict.padEnd(13)} ${row.name}${row.baseline ? ` (unchanged source: ${row.baseline})` : ''}\n`);

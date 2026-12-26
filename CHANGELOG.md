@@ -142,6 +142,15 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Security
 
+- TUF-Mutationsstudie, strengeres Urteil (2026-12-26): Bisher zaehlte jeder fehlschlagende
+  Test der ganzen Suite als Fund. Jetzt nennt jeder der 78 Mutanten einen Zeugen, und nur
+  eine fehlgeschlagene Zusicherung in diesem Test zaehlt (`scripts/lib/mutation-verdict.js`,
+  wie beim Activation-Store). Befunde: Drei Mutanten starben nur an einer fremden Ausnahme;
+  ihre Tests sagen jetzt, was sie erwarten. Bei drei weiteren stimmte die Angabe nicht,
+  welche Pruefung sie bemerkt; die Studie vergleicht das jetzt in beide Richtungen. Der
+  gemeinsame Ablauf liegt in `scripts/lib/witness-run.mjs`. Weil nur noch der Zeuge laeuft
+  und mehrere Mutanten zugleich, dauert die Studie lokal 2 statt in der CI zuletzt 12 bis
+  16 Minuten.
 - TUF-Client-Spike, gemessene Stromausfall-Evidenz und I/O-Fehler (2026-12-26;
   offener Punkt aus `todo/` vom 2026-11-10, PR #70).
   1. **Datenhaelfte des Stromausfalls gemessen, auf LazyFS.** LazyFS ist ein
