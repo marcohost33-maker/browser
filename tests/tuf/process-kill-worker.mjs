@@ -22,6 +22,11 @@
 // barrier is gone. A process kill cannot see that (the page cache survives); a
 // matrix that loses unsynced data must.
 //
+// `spec.failAt = k` with `spec.failCode` (tuf-client-io-error.test.js): step k
+// fails with that error code instead of running, the way a full disk (ENOSPC) or a
+// failing device (EIO) reports it; the process lives on, so the client's own error
+// handling runs. The refresh's outcome is written to `spec.out`.
+//
 // Mode `after-crash`: a fresh process that first OBSERVES the directory exactly as
 // the killed process left it (no write before the observation), then replays the
 // old bundle against a copy, then recovers with the new bundle, twice.
@@ -37,6 +42,7 @@
 import { appendFileSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import fsPromises, { cp, readdir, readFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
+import { constants as osConstants } from 'node:os';
 import { basename, relative, resolve } from 'node:path';
 
 import { sha256 } from '../../spike/tuf-offline-metadata/tuf-offline.js';
@@ -88,6 +94,14 @@ function instrument({ killAt, log }) {
     if (killAt === step) {
       appendFileSync(log, `${JSON.stringify({ killed: 'before', step, label })}\n`);
       die();
+    }
+    if (spec.failAt === step) {
+      appendFileSync(log, `${JSON.stringify({ injected: step, label, code: spec.failCode })}\n`);
+      throw Object.assign(new Error(`${spec.failCode}: injected before ${label}`), {
+        code: spec.failCode,
+        errno: -(osConstants.errno[spec.failCode] ?? 5),
+        syscall: label.split(' ')[0],
+      });
     }
     return step;
   };
@@ -236,13 +250,17 @@ async function main() {
   if (spec.mode === 'refresh') {
     instrument({ killAt: spec.killAt ?? null, log: spec.log });
     const { refreshClient } = await import('../../spike/tuf-offline-metadata/client/client-core.mjs');
-    const result = await refreshClient({
+    const refreshed = await outcome(refreshClient({
       metadataDir: spec.metadataDir,
       metadataUrl: 'https://repo.test/metadata/',
       now,
       fetchImpl: mirrorOf(spec.mirror),
-    });
-    writeFileSync(spec.out, JSON.stringify({ status: result.status }));
+    }));
+    // Without an injected error a failed refresh stays a crashed worker, as before.
+    if (!refreshed.ok && spec.failAt == null) throw new Error(`refresh failed: ${refreshed.code} ${refreshed.message}`);
+    writeFileSync(spec.out, JSON.stringify(refreshed.ok
+      ? { status: refreshed.value.status }
+      : { status: 'rejected', code: refreshed.code, message: refreshed.message, details: refreshed.details }));
     return;
   }
 

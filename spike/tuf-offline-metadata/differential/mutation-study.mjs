@@ -492,6 +492,27 @@ export const MUTANTS = Object.freeze([
     env: { BROWSER_TUF_KILL_MATRIX: '1' },
     detectableBy: ['unit'],
   },
+  // --- I/O errors: judged by tests/tuf/tuf-client-io-error.test.js, which runs only
+  // for mutants that set BROWSER_TUF_IO_MATRIX. No kill and no power cut makes a
+  // sync FAIL, so no other matrix can see these.
+  {
+    id: 'client-fsync-retried-after-failure',
+    description: 'a failed file fsync is retried and the temp is published once the retry succeeds (fsyncgate)',
+    file: CLIENT,
+    find: '    await handle.sync();\n    await handle.close();\n    handle = null;\n',
+    replace: '    try { await handle.sync(); } catch { await handle.sync(); } // MUTANT\n    await handle.close();\n    handle = null;\n',
+    env: { BROWSER_TUF_IO_MATRIX: '1' },
+    detectableBy: ['unit'],
+  },
+  {
+    id: 'client-directory-fsync-error-swallowed',
+    description: 'any failed directory fsync is reported as "not synced" instead of failing the write',
+    file: CLIENT,
+    find: "    if (process.platform === 'win32'\n        && ['EPERM', 'EISDIR', 'EINVAL', 'ENOTSUP'].includes(error?.code)) {",
+    replace: '    if (true) { // MUTANT',
+    env: { BROWSER_TUF_IO_MATRIX: '1' },
+    detectableBy: ['unit'],
+  },
   {
     id: 'client-readback-leaks-verifier-code',
     description: 'a mixed state on disk is refused with the verifier code, not PERSISTED_STATE_UNVERIFIED',

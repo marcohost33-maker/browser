@@ -23,6 +23,7 @@
 //   BROWSER_LAZYFS_BIN      the built lazyfs binary
 //   BROWSER_REQUIRE_LAZYFS  "1": LazyFS missing is a failure, not a skip (CI)
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, openSync, readFileSync, statfsSync, writeSync } from 'node:fs';
 import { chmod, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
@@ -276,6 +277,23 @@ export async function canarySize(path) {
   return (await lstat(resolve(path))).size;
 }
 
+// What a refresh publishes: the role files and the reset marker (temps are not state).
+const PUBLISHED = Object.freeze(['root.json', 'timestamp.json', 'snapshot.json', 'targets.json', 'rollback-reset.json']);
+
+/** SHA-256 of every published file in `dir`, null where absent. Reading syncs nothing. */
+export async function publishedFiles(dir) {
+  const out = {};
+  for (const name of PUBLISHED) {
+    try {
+      out[name] = createHash('sha256').update(await readFile(join(dir, name))).digest('hex');
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      out[name] = null;
+    }
+  }
+  return out;
+}
+
 const pointLabel = (steps, killAt) => (killAt <= steps.length
   ? `before ${steps[killAt - 1]}`
   : `after ${steps.at(-1)}`);
@@ -319,9 +337,14 @@ export async function lazyfsMatrix(backend, fx, scenario, { lie = null, lastOnly
 
     const canary = join(caseRoot, `${tag}.canary`);
     await writeCanary(canary);
+    const beforeCut = await publishedFiles(metadataDir);
     await backend.clearCache();
     const canaryLost = (await canarySize(canary)) === 0;
     if (backend.kind === 'lazyfs') assert.ok(canaryLost, `${context}: the cut lost no unsynced data`);
+    // With every barrier performed, the cut takes nothing that was published: the
+    // published files are byte-equal before and after it, at every kill point.
+    const cutChangedPublished = JSON.stringify(await publishedFiles(metadataDir)) !== JSON.stringify(beforeCut);
+    if (lie === null) assert.equal(cutChangedPublished, false, `${context}: the power cut changed a published file`);
 
     let row = null;
     let violation = null;
@@ -335,7 +358,7 @@ export async function lazyfsMatrix(backend, fx, scenario, { lie = null, lastOnly
     if (lie === null && killAt === last) {
       assert.equal(row.state, 'new', `${context}: K6, the returned refresh did not survive the power loss`);
     }
-    rows.push({ killAt, point, canaryLost, ...(row ?? {}), violation });
+    rows.push({ killAt, point, canaryLost, cutChangedPublished, ...(row ?? {}), violation });
   }
   await rm(base, { recursive: true, force: true });
   return { steps: trace.steps, rows };

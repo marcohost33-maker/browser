@@ -118,7 +118,7 @@ async function sizeOrAbsent(path) {
 test('LazyFS calibration: unsynced data is lost, synced data survives, renames and unlinks are never rolled back', {
   skip: LAZYFS_SKIP,
   timeout: 60_000,
-}, async () => {
+}, async (t) => {
   requireLazyFs();
   const backend = await mountLazyFs();
   try {
@@ -154,7 +154,11 @@ test('LazyFS calibration: unsynced data is lost, synced data survives, renames a
     await backend.clearCache();
     assert.equal(await canarySize(join(dir, 'second.canary')), 0);
     assert.equal(backend.clears, 2);
-    await writeReport('lazyfs-calibration', { ...provenance(backend), clears: backend.clears });
+    const ran = provenance(backend);
+    // In the log as well: the evidence artifact is not the only record of what ran.
+    t.diagnostic(`LazyFS ${ran.lazyfsCommit ?? '(no provenance)'} (binary ${ran.lazyfsBinarySha256?.slice(0, 16)}), `
+      + `backing ${ran.backingFilesystem.name} ${ran.backingFilesystem.magic}, kernel ${ran.kernel}, ${ran.fusermount}`);
+    await writeReport('lazyfs-calibration', { ...ran, clears: backend.clears });
   } finally {
     await backend.unmount();
   }
@@ -177,6 +181,7 @@ for (const index of [0, 1, 2]) {
         + `canary lost ${rows.filter((row) => row.canaryLost).length}/${rows.length}`);
       assert.equal(rows.length, steps.length + 1, 'every kill point was cut');
       assert.equal(backend.clears, rows.length, 'one confirmed cut per kill point');
+      assert.ok(rows.every((row) => row.canaryLost && !row.cutChangedPublished), 'every cut lost data, none published data');
       assert.ok(count('old') > 0 && count('between') > 0 && count('new') > 0, 'every class reached');
       await writeReport(`lazyfs-${scenario.name}`, {
         ...provenance(backend), scenario: scenario.name, steps, rows,
@@ -203,6 +208,9 @@ test('negative control on LazyFS: file fsyncs acknowledged but not performed are
     t.diagnostic(`${scenario.name}: ${caught.length}/${rows.length} power-loss points caught, `
       + `first rename completes before kill point ${published}`);
     for (const row of rows) {
+      // The mechanism: the cut empties a published file exactly once one was
+      // published without a barrier.
+      assert.equal(row.cutChangedPublished, row.killAt >= published, `kill ${row.killAt} (${row.point}): cut`);
       if (row.killAt < published) {
         assert.equal(row.violation, null, `kill ${row.killAt} (${row.point}): flagged before anything was published`);
       } else {
@@ -265,6 +273,7 @@ test('without LazyFS the same unperformed file fsyncs go unseen: the LazyFS dete
     });
     const [row] = rows;
     assert.equal(row.canaryLost, false, 'the null backend lost data');
+    assert.equal(row.cutChangedPublished, false, 'the null backend changed a published file');
     assert.equal(row.violation, null, `the harness flagged a state that lost nothing: ${row.violation}`);
     assert.equal(row.state, 'new');
   } finally {

@@ -22,10 +22,11 @@ permissions:
 
 jobs:
   differential:
-    runs-on: ubuntu-latest
-    # 51 mutants incl. seven with the crash matrices: 11.6 min measured locally
-    # (2026-11-16, 43 mutants took 6.4 min on 2026-11-10); hosted runners are
-    # slower, so the margin is kept wide.
+    # Pinned image, like every other job here (ubuntu-latest moves between releases).
+    runs-on: ubuntu-24.04
+    # 56 mutants, seven with the crash matrices and two with the I/O error matrix
+    # (51 took 11.6 min locally on 2026-11-16); hosted runners are slower, so the
+    # margin is kept wide.
     timeout-minutes: 30
 
     steps:

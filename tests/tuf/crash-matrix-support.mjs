@@ -221,6 +221,33 @@ export async function killRefresh(base, metadataDir, tag, bundle, killAt, steps,
   );
 }
 
+/**
+ * Run a refresh of `metadataDir` whose step `failAt` fails with `failCode` (the
+ * process lives on). Returns the refresh outcome and the step log after the
+ * injected failure.
+ */
+export async function failRefresh(base, metadataDir, tag, bundle, failAt, failCode, steps) {
+  const log = join(base, `${tag}.log`);
+  const out = join(base, `${tag}.out.json`);
+  const run = await runWorker(base, {
+    mode: 'refresh', metadataDir, now: NOW.toISOString(), mirror: bundle,
+    failAt, failCode, log, out,
+  });
+  assert.equal(run.status, 0, `${tag}: worker failed\n${run.stderr}`);
+  const lines = await readJsonLines(log);
+  const injected = lines.findIndex((line) => line.injected !== undefined);
+  assert.ok(injected >= 0, `${tag}: no step ${failAt} was reached`);
+  assert.deepEqual(
+    lines.slice(0, injected).filter((line) => line.step !== undefined).map((line) => line.label),
+    steps.slice(0, failAt),
+    `${tag}: the run must follow the traced sequence up to the failure`,
+  );
+  return {
+    outcome: JSON.parse(await readFile(out, 'utf8')),
+    after: lines.slice(injected + 1).filter((line) => line.step !== undefined).map((line) => line.label),
+  };
+}
+
 /** Lay a power-loss state down as a private directory, the way the client creates one. */
 export async function materialize(dir, files) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
