@@ -132,23 +132,40 @@ study fail it.
 - **mtime granularity:** a same-size rewrite within the file system's timestamp
   resolution, with an equal ctime, is not detected. This is a consistency check, not
   an integrity check.
-- **Process kills are measured; power loss is modelled, not measured on hardware.**
+- **Process kills and I/O errors are measured. Power loss is measured for its data
+  half and modelled for its directory half. Neither is measured on real hardware.**
   `tests/tuf/tuf-client-process-kill.test.js` kills real refresh processes with
   SIGKILL (single kills, a second kill inside the recovery, kills during the
   bootstrap). A SIGKILL leaves the page cache intact, so it proves the ORDER of the
   protocol against a process crash, OOM kill or forced termination, and cannot show a
-  missing fsync. `tests/tuf/tuf-client-power-loss.test.js` covers that part with the
-  abstract persistence model of ALICE (Pillai et al., OSDI 2014;
-  `tests/tuf/power-loss-model.mjs`): the exact operations of a refresh are recorded,
-  and every on-disk state a power cut after each operation may leave is built and
-  checked. The model is stricter than ext4 `data=ordered` (data durable only after
-  fsync of the file, directory operations durable only after fsync of the directory,
-  any subset of pending ones may survive). Not covered: torn writes inside one
-  write call, devices that acknowledge a flush they did not perform, metadata other
-  than the directory entries, and real hardware. A LazyFS run (FUSE layer that drops
-  unsynced data) was prepared but not executed: building external code is not
-  permitted in the environment where this evidence was produced; it remains the next
-  step for a measured rather than modelled result.
+  missing fsync. Power loss has two halves, covered by two complementary methods:
+  - Data: `tests/tuf/tuf-client-lazyfs.test.js` measures it on LazyFS (Ramos et al.,
+    PVLDB 2024), a FUSE filesystem that drops every unsynced byte on command. Every
+    kill point is followed by such a cut, and K1-K6 are checked
+    (`.github/workflows/power-loss-lazyfs.yml`, CI only, pinned build).
+  - Directory entries: LazyFS passes create, rename and unlink straight to the
+    backing filesystem and has no directory fsync, so it cannot see a missing one
+    (measured: the "blind spot" test).
+    `tests/tuf/tuf-client-power-loss.test.js` covers that half with the abstract
+    persistence model of ALICE (Pillai et al., OSDI 2014;
+    `tests/tuf/power-loss-model.mjs`). The exact operations of a refresh are
+    recorded, and every on-disk state a power cut after each operation may leave is
+    built and checked. The model is stricter than ext4 `data=ordered`: data is
+    durable only after fsync of the file, directory operations only after fsync of
+    the directory, and any subset of pending operations may survive.
+
+  `tests/tuf/tuf-client-io-error.test.js` makes every step fail once (ENOSPC, EIO)
+  with the process alive, which neither a kill nor a cut reaches.
+
+  Not covered:
+  - torn writes inside one write call. On the data side they are subsumed: an
+    unsynced write is lost whole, and a temp is never published before its fsync
+    returned;
+  - devices that acknowledge a flush they did not perform. The negative control
+    shows such a lie would be caught in the data half;
+  - reordering of metadata operations by the filesystem, which only the model
+    explores;
+  - real hardware.
 
 ## The target directory of `download`
 
@@ -196,6 +213,14 @@ directory exactly as the killed process left it:
 | K5 | No temp file survives the next refresh |
 | K6 | (power loss) Once a refresh has returned, every power-loss state is exactly the new state, without reset marker |
 
+For an I/O error at a step (the process lives on), additionally:
+
+| ID | Property |
+| --- | --- |
+| I1 | The refresh rejects, with the error code of the failed call (no false success) |
+| I2 | Nothing is published after the failure: no rename and no marker removal follows it, in particular never the rename of a temp whose fsync failed. Linux may drop the dirty pages of a failed fsync and report the next fsync as a success ("fsyncgate", PostgreSQL 2018), so a retried fsync proves nothing |
+| I3 | The failed refresh leaves no temp file behind |
+
 Measured on Linux (Node 22, ext4/overlay in a container, as superuser; the same
 tests passed in CI on `ubuntu-latest` as an unprivileged user, run 42798074801):
 
@@ -208,6 +233,20 @@ tests passed in CI on `ubuntu-latest` as an unprivileged user, run 42798074801):
 | Double kill, all scenarios, every recovery step (`BROWSER_TUF_CRASH_EXHAUSTIVE=1`, 232 s) | 186 + 451 + 478 = 1,115 recovery kills from 10 + 16 + 17 distinct first-kill states | K1-K5 hold; states after the second kill 160 old / 875 between / 80 new |
 | Kill during the bootstrap (`initClient`) | 9 | no torn root; re-init completes an absent root, refuses a present one; first refresh verifies and sweeps temps |
 | Power loss (model), three scenarios | 18 + 32 + 32 operations, 10 + 16 + 17 distinct states | K1-K6 hold; one state after return each, the new one |
+| I/O error at every step (ENOSPC at mkdir, create, write; EIO at fsync, directory fsync, rename, unlink), three scenarios | 19 + 32 + 32 | I1-I3 and K1-K5 hold; 6 old / 12 between / 1 new, 11 / 20 / 1, 11 / 20 / 1 (a failure at the last directory fsync leaves the new files, unconfirmed) |
+
+Measured on LazyFS in CI (`power-loss-lazyfs`, run 51873581553 at `6520b33`, 2026-12-26; first green run 51872734264): GitHub-hosted
+`ubuntu-24.04` (image 20261129.29.1), LazyFS `3edad01` built from pinned sources
+(`scripts/build-lazyfs.mjs`), fuse3 3.14.0, backing filesystem ext4 (statfs magic
+`0xef53`), kernel 7.0.0-1020-azure, unprivileged user:
+
+| Matrix | Points | Result |
+| --- | --- | --- |
+| Calibration | 4 files, 2 cuts | Unsynced data lost (renamed temp comes back empty, unsynced tail cut off); synced data, rename and unlink survive |
+| Kill, then cut (data half of a power loss), three scenarios | 20 + 33 + 33 | K1-K6 hold; 6 / 12 / 2, 11 / 20 / 2, 11 / 20 / 2; every cut lost its unsynced canary (86/86) and changed no published file |
+| Negative control: file fsync acknowledged, not performed, update v2->v3 | 20 | Caught at all 14 points after the first rename, at none of the 6 before; the cut empties a published file exactly from there on; the returned refresh fails K1 |
+| Blind spot: directory fsync acknowledged, not performed | 1 (after return) | Not seen by LazyFS; covered by the model (`client-write-without-directory-fsync`) |
+| Null backend (loses nothing), same file-fsync lie | 1 | Not seen: the detection above comes from lost data, not from the harness |
 
 ### Crash evidence for `download`
 
@@ -272,4 +311,7 @@ the kill matrix only), and three that only a power cut can expose:
 `client-marker-removal-not-durable` (reset marker back after return, K6). The
 power-loss matrix catches these three through its contract; the kill matrix catches
 them only through its drift guard (a step kind is missing), never through K1-K5,
-which is the reason the model exists.
+which is the reason the model exists. Two more can only be seen when a call FAILS
+(`env: BROWSER_TUF_IO_MATRIX`): `client-fsync-retried-after-failure` (fsyncgate)
+and `client-directory-fsync-error-swallowed`. The I/O error matrix kills both
+with I1, at the first file fsync and the first directory fsync.

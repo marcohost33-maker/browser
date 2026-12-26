@@ -29,3 +29,12 @@ geprueft, plus K6 (ein zurueckgekehrter Refresh ueberlebt den Stromausfall).
 Modelliert, nicht gemessen: keine zerrissenen Writes innerhalb eines Aufrufs, keine
 Geraete, die einen Flush quittieren, ohne ihn auszufuehren. Messung (LazyFS oder
 realer Power-Cut) bleibt offen.
+
+## Nachtrag 2026-12-26
+
+Die Messung ist fuer die Datenhaelfte nachgeholt: LazyFS laeuft im CI, aus
+gepinnten Quellen gebaut, und schneidet jeden der 86 Kill-Punkte; K1-K6 halten
+(PR #70, `pr_nr/PR/calibrated-lazyfs-power-cut.md`). Das Modell bleibt die Evidenz
+fuer die Verzeichnishaelfte, denn LazyFS reicht create, rename und unlink direkt
+durch. Dass ein fehlender Verzeichnis-`fsync` dort unsichtbar bleibt, ist als
+eigener Test gemessen. Der Text oben bleibt als Stand vom 2026-11-10 stehen.

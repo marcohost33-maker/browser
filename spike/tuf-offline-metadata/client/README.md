@@ -138,10 +138,29 @@ directory fsync, unlink and mkdir it performs, and after the last one, in three
 scenarios (86 kill points). A fresh process then checks old-or-new-or-refused
 (K1 to K5 in `THREAT-MODEL.md`, "Crash evidence"), also with a second kill inside
 the recovery and during the bootstrap. A SIGKILL keeps the page cache, so a missing
-fsync stays invisible to it; `tests/tuf/tuf-client-power-loss.test.js` therefore
-builds every power-loss state of the recorded operations under an ALICE-style
-persistence model and adds K6 (a returned refresh survives a power cut). Modelled,
-not measured on hardware.
+fsync stays invisible to it. Power loss is therefore covered twice:
+
+- **Data half, measured.** `tests/tuf/tuf-client-lazyfs.test.js` measures the
+  data half on LazyFS, a FUSE filesystem that drops unsynced data on command. Each
+  kill point is followed by such a cut, and K1 to K6 are checked. The run has a
+  calibration, a negative control with fsyncs acknowledged but not performed, and a
+  null-backend control. It runs in CI only (`power-loss-lazyfs.yml`, pinned build).
+- **Directory half, modelled.** LazyFS cannot lose directory entries, so
+  `tests/tuf/tuf-client-power-loss.test.js` builds every power-loss state of the
+  recorded operations under an ALICE-style persistence model and adds K6: a
+  returned refresh survives a power cut.
+
+Neither is measured on real hardware.
+
+`tests/tuf/tuf-client-io-error.test.js` makes every step fail once instead: ENOSPC
+at mkdir, create and write, EIO at fsync, directory fsync, rename and unlink. The
+refresh must then:
+
+- reject with that code;
+- publish nothing after the failure, and never a temp whose fsync failed;
+- leave no temp behind.
+
+The state it leaves keeps K1 to K5 (I1 to I3 in `THREAT-MODEL.md`).
 
 A refresh starts by removing the temp files a killed refresh left
 (`sweepStaleTempFiles()`, only for pids that are no longer running; the removed

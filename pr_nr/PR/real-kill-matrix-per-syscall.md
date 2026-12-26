@@ -30,3 +30,10 @@ konvergente Recovery, kein Temp) wird an jedem Punkt geprueft.
 SIGKILL laesst den Page-Cache stehen. Fuer fehlende `fsync` braucht es eine
 Stromausfall-Emulation (FUSE wie LazyFS oder ein Persistenzmodell wie im
 Activation-Store).
+
+## Nachtrag 2026-12-26
+
+Beides gibt es jetzt: das Persistenzmodell (2026-11-10) und LazyFS im CI
+(2026-12-26, PR #70). Dieselbe Matrix laeuft dort mit einem Schnitt nach jedem
+Kill. Ausserdem laesst derselbe Worker jeden Schritt einmal mit ENOSPC oder EIO
+scheitern (`tests/tuf/tuf-client-io-error.test.js`).

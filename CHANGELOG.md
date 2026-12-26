@@ -68,6 +68,66 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Security
 
+- TUF-Client-Spike, gemessene Stromausfall-Evidenz und I/O-Fehler (2026-12-26;
+  offener Punkt aus `todo/` vom 2026-11-10, PR #70).
+  1. **Datenhaelfte des Stromausfalls gemessen, auf LazyFS.** LazyFS ist ein
+     FUSE-Dateisystem, das auf Befehl jedes ungesyncte Byte verwirft (Ramos et al.,
+     PVLDB 2024). Jeder der 86 Kill-Punkte der Einzel-Kill-Matrix wird danach
+     "geschnitten" (Jepsen-Muster: Kill, dann ungesyncte Writes verlieren). Ein
+     frischer Prozess prueft K1-K5, nach dem zurueckgekehrten Refresh zusaetzlich
+     K6. Laeuft nur im CI (`.github/workflows/power-loss-lazyfs.yml`, `ubuntu-24.04`).
+     - **Build:** LazyFS `3edad01` aus gepinnten Quellen (`scripts/build-lazyfs.mjs`),
+       spdlog v1.10.0, toml11 v3.7.1, kein anderer Download.
+     - **Pin-Wahl:** erst `3edad01` enthaelt Fix a65488d. Davor setzte `readdir` im
+       Kernel jede gelistete Datei auf 0 Byte, was falsche K1-Befunde erzeugt haette.
+     - **Ergebnis:** K1-K6 halten; 6/12/2, 11/20/2, 11/20/2.
+     - **Jeder Schnitt war echt:** an allen 86 Punkten ist die ungesyncte
+       Kanarienvogel-Datei verloren, und keine veroeffentlichte Datei hat sich
+       geaendert (byteweiser Vergleich vor und nach dem Schnitt).
+     - **Kontrollen:**
+       - Kalibrierung an jedem Lauf.
+       - Negativkontrolle (Datei-`fsync` quittiert, nicht ausgefuehrt, gleiche
+         Schrittfolge): erkannt an allen 14 Punkten nach dem ersten Rename, an
+         keinem der 6 davor.
+       - Null-Backend: keine Erkennung ohne Datenverlust.
+       - Blinder Fleck gemessen: ein fehlender Verzeichnis-`fsync` bleibt fuer
+         LazyFS unsichtbar; dafuer bleibt das ALICE-Modell zustaendig.
+     - **Belege:** Laeufe 51872734264 und 51873581553 (an `6520b33`).
+     - **Regeln im Workflow:** Ein Skip ist im CI ein Fehler, die Testzahl ist
+       gepinnt, und die Evidenz ist ueber den SHA-256 des Binaries an den Build
+       gebunden.
+  2. **I/O-Fehler an jedem Schritt** (`tests/tuf/tuf-client-io-error.test.js`, 83
+     Punkte): ENOSPC bei mkdir, create und write, EIO bei fsync,
+     Verzeichnis-`fsync`, rename und unlink; der Prozess lebt weiter. Neue
+     Eigenschaften:
+     - **I1:** Der Refresh lehnt mit genau diesem Code ab.
+     - **I2:** Nach dem Fehler wird nichts mehr veroeffentlicht, nie ein Temp,
+       dessen `fsync` scheiterte ("fsyncgate").
+     - **I3:** Es bleibt kein Temp zurueck.
+
+     K1-K5 halten fuer den hinterlassenen Zustand; der Client erfuellt alles schon
+     heute. Zwei neue Mutanten, die nur diese Matrix sieht, werden beide durch
+     I1-Assertions getoetet: `client-fsync-retried-after-failure` und
+     `client-directory-fsync-error-swallowed`. Die Studie toetet damit 56/56
+     Mutanten bei sauberer Baseline (Lauf 51873581530, 11,7 min).
+  3. `tuf-ed25519-differential` laeuft wie alle anderen Jobs auf dem gepinnten
+     Image `ubuntu-24.04`.
+
+  **Uebernommen aus internen Schwesterprojekten** (destilliert, nichts kopiert):
+  - kein stiller Skip, gepinnte Testzahl;
+  - Erkennung nur aus dem richtigen Grund (Vertrags-Assertion, kein abgestuerzter
+    Beobachter);
+  - Kanarienvogel-Datei je Schnitt;
+  - ein Leser am Abschluss-FIFO;
+  - relativer `--config-path` (ein Wert mit `-o` laedt still die
+    Standardkonfiguration);
+  - I/O-Fehler statt nur Abstuerze.
+
+  **Grenzen:**
+  - keine reale Hardware;
+  - keine Umordnung von Metadatenoperationen;
+  - der LazyFS-Teil laeuft nicht lokal.
+
 - Activation-Store, Kontogrenze des Store-Orts (2026-12-02; offener Punkt aus
   `todo/` vom 2026-11-03). Bisher lehnte der Store nur einen weltbeschreibbaren
   oder fremden Root ab. Ein gruppenbeschreibbarer Root und ein Elternverzeichnis,

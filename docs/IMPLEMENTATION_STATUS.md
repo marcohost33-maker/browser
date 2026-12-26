@@ -109,8 +109,26 @@ capability approval, secure updates, safe extraction or runtime isolation.
   hold the same contract;
 - power-loss states from an ALICE-style persistence model of the recorded
   operations (43 distinct states): old-or-new-or-refused, and a returned refresh
-  survives a power cut (K6); three fsync mutants only this model can expose are
-  killed. Modelled, not measured on hardware (LazyFS not run);
+  survives a power cut (K6). Three fsync mutants that only this model can expose
+  are killed. Modelled; it stays the evidence for the directory half;
+- power loss MEASURED for its data half on LazyFS (2026-12-26, CI only,
+  `power-loss-lazyfs`, pinned build 3edad01, ext4, unprivileged):
+  - every one of the 86 kill points is followed by a cut that drops all unsynced
+    data, and K1-K6 hold;
+  - every cut lost its unsynced canary and changed no published file;
+  - a negative control (file fsync acknowledged, not performed) is caught at all
+    14 points after the first rename and at none of the 6 before;
+  - a null backend shows the detection comes from lost data;
+  - an unperformed directory fsync is measured as invisible to LazyFS
+    (`tests/tuf/tuf-client-lazyfs.test.js`). Not real hardware;
+- I/O errors at every refresh step (2026-12-26):
+  - coverage: ENOSPC at mkdir, create and write; EIO at fsync, directory fsync,
+    rename and unlink; 83 points;
+  - the refresh rejects with that code, publishes nothing after the failure (never
+    a temp whose fsync failed: fsyncgate), and leaves no temp; K1-K5 hold for what
+    it leaves;
+  - two mutants only this matrix can see, a retried fsync and a swallowed
+    directory-fsync error, are killed (`tests/tuf/tuf-client-io-error.test.js`);
 - the same crash evidence for `download` and its target cache (2026-11-16): a
   real download process is killed before every step of the metadata and the target
   directory (35 kill points in two scenarios), plus the modelled power-loss states
@@ -138,7 +156,8 @@ capability approval, secure updates, safe extraction or runtime isolation.
   `main` at `8bc0ef5`); 51 source-bound mutants in `differential/mutation-study.mjs`, all killed with
   every detector (unit, Browser differential, python-tuf 7.0.1); three more since
   2026-12-02 for the directory rule: 54/54 killed with every detector in the
-  workflow run at `de2f764` (PR #68).
+  workflow run at `de2f764` (PR #68); two more since 2026-12-26 for I/O errors:
+  56/56 killed, baseline clean, in workflow run 51873581530 at `6520b33` (PR #70).
 
 ### Activation-store spike (ADR-007a section 6)
 
