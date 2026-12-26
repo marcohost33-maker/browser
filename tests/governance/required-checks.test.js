@@ -2,7 +2,7 @@
 // success. Both are visible in the workflow text, so both are refused here. Every
 // refusal is checked for its reason, next to the variant that has to stay accepted.
 import assert from 'node:assert/strict';
-import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -119,6 +119,15 @@ test('the command separates problems from wrong usage', () => {
     assert.equal(main([], { root, out }), 0);
     assert.equal(main(['--live', file], { root, out }), 1);
     assert.equal(main(['--live'], { root, out }), 2);
+
+    // A repository of its own: the name is reported as required, but its job has no limit.
+    mkdirSync(path.join(directory, '.github', 'workflows'), { recursive: true });
+    writeFileSync(path.join(directory, '.github', 'required-checks.json'), JSON.stringify(contract));
+    const save = (job) => writeFileSync(path.join(directory, '.github', 'workflows', 'ci.yml'), workflow({ job }));
+    save('    timeout-minutes: 5\n');
+    assert.equal(main([], { root: directory, out }), 0);
+    save('');
+    assert.equal(main([], { root: directory, out }), 1);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

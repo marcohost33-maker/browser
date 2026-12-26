@@ -27,6 +27,12 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 - Vertrag fuer Pflicht-Checks (`.github/required-checks.json`,
   `npm run ci:required`): jeder von `main` verlangte Name kommt von genau einem Job,
   der immer laeuft und fehlschlagen kann.
+- `scripts/engine-patch-latency.mjs` und der woechentliche, beratende Workflow
+  `engine-patch-latency`: Ist das gepinnte Electron hinter seiner Engine zurueck, und wie
+  lange brauchte Electron fuer jede Chromium-Version? Gemessen fuer Electron 45: Median
+  3,2 Tage, laengstens 8,4. ADR-006 hat dazu einen Vorschlag, wer welchen Schritt eines
+  Engine-Fixes verantwortet und wann Electron zu verlassen ist; die Grenzwerte und die
+  Runtime-Wahl bleiben beim Owner.
 - `actionlint` 1.7.12 (Version und SHA-256 gepinnt) laeuft im Pflicht-Check
   `zizmor workflow audit` mit: GitHub liest einen vertippten Schrittnamen als leeren
   Wert, nicht als Fehler. Das Inventar externer Werkzeuge kennt jetzt auch Go-Programme
