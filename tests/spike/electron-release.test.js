@@ -24,7 +24,9 @@ test('CI and a local run use the same Electron release', () => {
   assert.match(download, /sha256sum --check --strict/);
 });
 
-test('every start of a launcher is counted, nothing else is changed', (t) => {
+test('every start of a launcher is counted, nothing else is changed', {
+  skip: process.platform === 'win32' && 'xdg-open and xdg-email are shell scripts',
+}, (t) => {
   // A space in the path, as in many home directories.
   const parent = mkdtempSync(path.join(tmpdir(), 'launcher test-'));
   t.after(() => rmSync(parent, { recursive: true, force: true }));

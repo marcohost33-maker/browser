@@ -39,6 +39,14 @@ const ACCEPTED = {
     job: '    if: always()\n    needs: [a, b]\n',
     steps: '      - env:\n          A: ${{ needs.a.result }}\n          B: ${{ needs.b.result }}\n        run: test "$A$B" = successsuccess',
   },
+  'a gate that compares the result in its condition': {
+    job: '    if: always()\n    needs: [a]\n',
+    steps: "      - if: needs.a.result != 'success'\n        run: exit 1",
+  },
+  'a gate that reads all results at once': {
+    job: '    if: always()\n    needs: [a, b]\n    env:\n      RESULTS: ${{ toJSON(needs) }}\n',
+    steps: `      - run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"`,
+  },
 };
 for (const [name, parts] of Object.entries(ACCEPTED)) {
   test(`accepted: ${name}`, () => assert.deepEqual(problemsOf(parts), []));
@@ -54,8 +62,23 @@ const REFUSED = {
   'needs with success()': [{ job: '    needs: a\n    if: success()\n' }, /needs a without if: always\(\)/],
   'a gate that ignores one result': [
     { job: '    if: always()\n    needs: [a, b]\n', steps: '      - run: test "${{ needs.a.result }}" = success' },
-    /never looks at the result of: b/,
+    /never compares the result of: b/,
   ],
+  'a gate that only prints the result': [
+    { job: '    if: always()\n    needs: [a]\n', steps: '      - env:\n          A: ${{ needs.a.result }}\n        run: echo "$A ${{ needs.a.result }}"' },
+    /never compares the result of: a/,
+  ],
+  'a gate that names the result only in a comment': [
+    { job: '    if: always()\n    needs: [a]\n', steps: '      - run: |\n          # test "${{ needs.a.result }}" = success\n          true' },
+    /never compares the result of: a/,
+  ],
+  'a condition on the result with nothing that fails': [
+    { job: '    if: always()\n    needs: [a]\n', steps: "      - if: needs.a.result != 'success'\n        run: echo failed" },
+    /never compares the result of: a/,
+  ],
+  'a branch that is taken out again': [{ on: 'on:\n  pull_request:\n    branches: ["main", "!main"]' }, /does not run for pull requests to main/],
+  'a step that never runs': [{ steps: '      - name: tests\n        if: false\n        run: npm test' }, /"tests" never runs/],
+  'a step that never runs, as an expression': [{ steps: '      - name: tests\n        if: ${{ false }}\n        run: npm test' }, /"tests" never runs/],
   'continue-on-error on the job': [{ job: '    continue-on-error: true\n' }, /hides its failure/],
   'a matrix': [{ job: '    strategy:\n      matrix:\n        os: [a, b]\n' }, /one name per combination/],
   'a called workflow': [{ job: '    uses: ./.github/workflows/other.yml\n' }, /called workflow reports other names/],
@@ -77,6 +100,17 @@ test('refused: a required name that no job or more than one job reports, and an 
   const text = workflow();
   assert.match(checkRequired(contract, { 'ci.yml': text.replace('name: gate', 'name: other') })[0], /reported by no job/);
   assert.match(checkRequired(contract, { 'a.yml': text, 'b.yml': text })[0], /reported by 2 jobs/);
+  // A second job whose name is only known when it runs.
+  const other = (name, matrix) => text.replace('name: gate', `name: ${name}`).replace('gate-job', 'other-job')
+    .replace('    steps:', `${matrix ? '    strategy:\n      matrix:\n        os: [gate, b]\n' : ''}    steps:`);
+  const both = (context, ...rest) => checkRequired({ ...contract, contexts: [context] }, {
+    'a.yml': text.replace('name: gate', `name: ${context}`), 'b.yml': other(...rest),
+  });
+  assert.match(both('gate', '${{ matrix.os }}', true)[0], /reported by 2 jobs/);
+  assert.match(both('gate (b)', 'gate', true)[0], /reported by 2 jobs/);
+  assert.match(both('gate (b)', 'gate (${{ matrix.os }})', true)[0], /reported by 2 jobs/);
+  assert.deepEqual(both('gate', 'store (${{ matrix.os }})', true), []);
+  assert.deepEqual(both('gate (b)', 'gate', false), []);
   assert.deepEqual(checkRequired({ ...contract, contexts: [] }, { 'ci.yml': text }), ['no check is required']);
   assert.match(checkRequired({ ...contract, contexts: ['gate', 'gate'] }, { 'ci.yml': text })[0], /listed twice/);
 });
@@ -90,12 +124,14 @@ test('every job has a time limit, and no step hides a failure behind a pipe', ()
   assert.match(problems({ job: '' })[0], /gate-job: no timeout-minutes/);
   assert.deepEqual(problems({ job: '    uses: ./.github/workflows/other.yml\n' }), []);
 
-  for (const lines of [['npm test | tee log'], ['npm test 2>&1 \\', '  | tee log'], ['npm test |& tee log'], ['set -eu', 'npm test | tee log']]) {
+  for (const lines of [['npm test | tee log'], ['npm test 2>&1 \\', '  | tee log'], ['npm test |& tee log'], ['set -eu', 'npm test | tee log'],
+    ['npm test | tee log', 'set -o pipefail'], ['count="$(npm test | wc -l)"']]) {
     assert.match(problems(step(...lines))[0] ?? '', /"tests" pipes without pipefail/, lines.join('\n'));
   }
   for (const lines of [
     ['set -euo pipefail', 'npm test | tee log'], ['set -o pipefail', 'npm test | tee log'],
     ['npm test || exit 1'], ['echo "a | b" \'c | d\''], ['true # a | b'], ['echo x >| file'],
+    ['set -o pipefail', 'count="$(npm test | wc -l)"'],
   ]) assert.deepEqual(problems(step(...lines)), [], lines.join('\n'));
   assert.deepEqual(problems({ steps: '      - shell: bash\n        run: npm test | tee log' }), []);
   assert.deepEqual(problems({ job: `${limit}    defaults:\n      run:\n        shell: bash\n`, ...step('npm test | tee log') }), []);

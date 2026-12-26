@@ -56,7 +56,8 @@ timestamp seen would satisfy both sides, at the price of one more file to keep c
   `tuf-on-ci` writes `"sig": ""` for a signer who has not signed yet, and versions 12 and 13
   of the public Sigstore root contain it.
 
-All three are fixed. With the client from before, seven tests of this list fail.
+All three are fixed. With the client from before, seven tests of this list fail. More roots
+of the second kind, which the suite does not have, are described in `../differential/README.md`.
 
 ## Run it
 

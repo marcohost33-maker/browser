@@ -17,6 +17,11 @@
 //   - without a time limit of its own a job that hangs reports after six hours;
 //   - `test | tee log` is green when the test fails: GitHub starts a step without `shell:`
 //     as `bash -e`, and only `shell: bash` as `bash -eo pipefail`.
+//
+// Known limits. This reads workflows, it does not run them, and it is no shell parser. It
+// does not see `npm test || true`, a script that ends with 0 by itself, a comparison whose
+// result nobody uses, a step condition that is never true, or a pipe in a script that a
+// step starts. Reviewing changes to .github/ stays necessary.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -42,14 +47,36 @@ function triggerProblems(on, branch) {
   for (const key of ['paths', 'paths-ignore', 'branches-ignore']) {
     if (Object.hasOwn(filter, key)) problems.push(`its workflow filters pull_request by ${key}: without a run the check stays pending`);
   }
-  if (Object.hasOwn(filter, 'branches') && !list(filter.branches).includes(branch)) {
-    problems.push(`its workflow does not run for pull requests to ${branch}`);
+  if (Object.hasOwn(filter, 'branches')) {
+    const branches = list(filter.branches);
+    // `!main` after `main` takes it out again; the order decides, so none is accepted.
+    if (!branches.includes(branch) || branches.some((pattern) => pattern.startsWith('!'))) {
+      problems.push(`its workflow does not run for pull requests to ${branch}`);
+    }
   }
   if (Object.hasOwn(filter, 'types')) {
     const missing = NEEDED_TYPES.filter((type) => !list(filter.types).includes(type));
     if (missing.length > 0) problems.push(`its workflow ignores pull_request types: ${missing.join(', ')}`);
   }
   return problems;
+}
+
+/** The script without comments. */
+const withoutComments = (script) => script.replace(/(^|\s)#.*$/gm, '$1');
+
+/**
+ * Whether a step compares the result of job `id`: in its condition, or in a test command,
+ * directly or through a variable. Printing a result, or naming it in a comment, does not
+ * make the gate fail.
+ */
+function comparesResult(job, id) {
+  const expression = String.raw`\$\{\{\s*(?:needs\.${id}\.result|toJSON\(needs\))\s*\}\}`;
+  return list(job.steps).some((step) => {
+    if (new RegExp(String.raw`\bneeds\.${id}\.result\s*[!=]=`).test(step.if ?? '') && /(?:^|\n)exit 1$/.test(step.run ?? '')) return true;
+    const names = Object.entries({ ...job.env, ...step.env }).filter(([, value]) => new RegExp(expression, 'i').test(value)).map(([name]) => name);
+    const used = new RegExp([expression, ...names.map((name) => String.raw`\$\{?${name}\b`)].join('|'), 'i');
+    return withoutComments(step.run ?? '').split('\n').some((line) => /(?:^|[\s;&|(!])(?:test|\[\[?|jq\s+(?:-\w+\s+)*-\w*e\w*)\s/.test(line) && used.test(line));
+  });
 }
 
 function jobProblems(job) {
@@ -61,13 +88,14 @@ function jobProblems(job) {
   } else if (!ALWAYS.test(job.if ?? '')) {
     problems.push(`it needs ${needs.join(', ')} without if: always(); it is skipped, and counts as success, when one of them fails`);
   } else {
-    const text = JSON.stringify(steps);
-    const ignored = needs.filter((id) => !text.includes(`needs.${id}.result`) && !/toJSON\(needs\)/i.test(text));
-    if (ignored.length > 0) problems.push(`it always runs but never looks at the result of: ${ignored.join(', ')}`);
+    const ignored = needs.filter((id) => !comparesResult(job, id));
+    if (ignored.length > 0) problems.push(`it always runs but never compares the result of: ${ignored.join(', ')}`);
   }
   if (Object.hasOwn(job, 'continue-on-error')) problems.push('continue-on-error on the job hides its failure');
   if (job.strategy?.matrix) problems.push('a matrix job reports one name per combination, not this one');
   if (Object.hasOwn(job, 'uses')) problems.push('a called workflow reports other names');
+  const never = steps.filter((step) => /^(?:\$\{\{\s*)?false(?:\s*\}\})?$/.test(step.if ?? ''));
+  for (const step of never) problems.push(`"${step.name ?? step.run ?? step.uses}" never runs (if: ${step.if})`);
   steps.forEach((step, index) => {
     if (!Object.hasOwn(step, 'continue-on-error') || step['continue-on-error'] === 'false') return;
     const label = step.name ?? step.uses ?? `step ${index + 1}`;
@@ -80,10 +108,23 @@ function jobProblems(job) {
   return problems;
 }
 
+/**
+ * Whether a job can report `context`. A name with an expression, or the name of a matrix
+ * job, to which GitHub adds the values, is only known when it runs; then it is enough
+ * that the fixed part fits.
+ */
+function canReport(name, job, context) {
+  if (name === context) return true;
+  const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const fixed = name.split(/\$\{\{.*?\}\}/);
+  if (fixed.length > 1) return new RegExp(`^${fixed.map(literal).join('.*')}$`).test(context);
+  return Boolean(job?.strategy?.matrix) && context.startsWith(`${name} (`) && context.endsWith(')');
+}
+
 /** @param {{contexts: string[], branch: string}} contract @param {Record<string, string>} workflows file -> text */
 export function checkRequired(contract, workflows) {
   const problems = [];
-  const producers = new Map();
+  const producers = [];
   for (const [file, source] of Object.entries(workflows)) {
     let outline;
     try {
@@ -93,16 +134,14 @@ export function checkRequired(contract, workflows) {
       continue;
     }
     for (const [id, job] of Object.entries(outline.jobs ?? {})) {
-      const name = job?.name ?? id;
-      if (!producers.has(name)) producers.set(name, []);
-      producers.get(name).push({ file, id, job, on: outline.on });
+      producers.push({ name: job?.name ?? id, file, id, job, on: outline.on });
     }
   }
   const { empty, repeatedInPlan } = compareExact(contract.contexts, []);
   if (empty) problems.push('no check is required');
   for (const name of repeatedInPlan) problems.push(`"${name}" is listed twice`);
   for (const context of new Set(contract.contexts)) {
-    const found = producers.get(context) ?? [];
+    const found = producers.filter(({ name, job }) => canReport(name, job, context));
     if (found.length !== 1) {
       problems.push(`"${context}" is reported by ${found.length === 0
         ? 'no job: every pull request would wait for it'
@@ -117,13 +156,16 @@ export function checkRequired(contract, workflows) {
   return problems;
 }
 
-/** Whether a script pipes one command into another: `|` outside quotes, comments and `||`. */
-function hasPipeline(script) {
-  const code = script
+/**
+ * Whether a script pipes one command into another before it sets pipefail: `|` outside
+ * quotes, comments and `||`. In double quotes only a text with `$(` is looked at.
+ */
+function pipesUnguarded(script) {
+  const code = withoutComments(script
     .replace(/\\\n/g, ' ')
-    .replace(/'[^']*'|"(?:[^"\\]|\\[^])*"/g, '""')
-    .replace(/(^|\s)#.*$/gm, '$1');
-  return /(?<![|>])\|(?!\|)/.test(code);
+    .replace(/'[^']*'|"(?:[^"\\]|\\[^])*"/g, (text) => (text.startsWith('"') && text.includes('$(') ? text : '""')));
+  const pipe = code.search(/(?<![|>])\|(?!\|)/);
+  return pipe >= 0 && !/^set -\w*o pipefail$/m.test(code.slice(0, pipe));
 }
 
 /** What makes any job, required or not, report late or report success too easily. */
@@ -142,9 +184,9 @@ export function checkEveryJob(workflows) {
         problems.push(`${file}, job ${id}: no timeout-minutes; a job that hangs reports after six hours`);
       }
       list(job.steps).forEach((step, index) => {
-        if (typeof step.run !== 'string' || !hasPipeline(step.run)) return;
+        if (typeof step.run !== 'string' || !pipesUnguarded(step.run)) return;
         const shell = step.shell ?? job.defaults?.run?.shell ?? outline.defaults?.run?.shell;
-        if (shell === 'bash' || /^set -\w*o pipefail$/m.test(step.run)) return;
+        if (shell === 'bash') return;
         problems.push(`${file}, job ${id}: "${step.name ?? `step ${index + 1}`}" pipes without pipefail; only the last command can fail it`);
       });
     }

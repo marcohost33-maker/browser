@@ -78,7 +78,8 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - local CI-parity verification for required offline checks;
 - test completeness: `npm test` compares the run with the test files git knows and with
   a list of allowed skips, because `node --test` exits 0 for an empty file, an early
-  exit or a file name it does not match;
+  exit or a file name it does not match; it runs on Linux (required) and on Windows
+  (advisory);
 - required-check contract (`.github/required-checks.json`): each name `main` requires is
   reported by exactly one job that always runs and can fail; every job has a time limit
   and every pipe `pipefail`;
@@ -156,19 +157,19 @@ capability approval, secure updates, safe extraction or runtime isolation.
   with an accept control; 24 corpus cases, 22 conformance, 0 disagreements. A
   rejection must now carry the exception class the case is about, after the first
   run agreed on "reject" for an API-misuse error of the oracle script;
-- whole refreshes in a row against the `Updater` of python-tuf 7.0.1 (2026-12-26): 16
-  scenarios, 39 refreshes, among them fast-forward recovery (5.3.11) and what a client
+- whole refreshes in a row against the `Updater` of python-tuf 7.0.1 (2026-12-26): 18
+  scenarios, 44 refreshes, among them fast-forward recovery (5.3.11) and what a client
   keeps when a refresh fails; two documented differences;
 - the official TUF conformance suite in the project profile (2026-12-26): 82 of 128 tests
   apply, 70 pass, 12 differ for a documented reason;
 - bounded fresh re-read after a concurrent change (BR64-02, at most three full
   attempts, boundary rules re-run each time, insecure state never retried) and an
   offline start check `verifyTrustedStateOffline()`;
-- 182 deterministic TUF tests (whole refreshes, verifier, strict JSON, client, differential gates,
+- 184 deterministic TUF tests (whole refreshes, verifier, strict JSON, client, differential gates,
   trust boundary, read-once, re-read, stale temps, process kills, power loss,
   download kills, target cache; one end-to-end foreign-owner case needs the
   superuser and is skipped unprivileged) plus four ADR-governance tests, all
-  locally green (2026-12-26, Linux, as superuser); 73 source-bound mutants in
+  locally green (2026-12-26, Linux, as superuser); 76 source-bound mutants in
   `differential/mutation-study.mjs`, all killed with every detector (unit, Browser
   differential, python-tuf 7.0.1).
 

@@ -23,8 +23,8 @@ permissions:
 jobs:
   differential:
     runs-on: ubuntu-latest
-    # Nearly all of it is the mutation study: 56 mutants took 11.7 min here on
-    # 2026-12-26, and 73 take about a third more.
+    # Nearly all of it is the mutation study: with 73 mutants the job took 20 min here
+    # on 2026-12-26.
     timeout-minutes: 40
 
     steps:

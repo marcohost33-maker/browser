@@ -33,9 +33,11 @@ The spike pins a deliberately narrow project profile:
 
 - TUF `spec_version`: `1.0.35`;
 - metadata and key IDs: deterministic OLPC canonical JSON with safe integers and Unicode code-point key order;
+  only `"` and `\` are escaped, a control character is signed as it is;
 - canonical JSON depth/node limits and cycle rejection;
 - expiry timestamps in exact `YYYY-MM-DDTHH:MM:SSZ` UTC form;
-- signature scheme: raw-public-key Ed25519;
+- signature scheme: raw-public-key Ed25519; hex is read in either case, and an entry that
+  is no such signature of the role is not counted;
 - digest: SHA-256;
 - signatures over the project-canonical serialization of each metadata `signed`
   object;
@@ -53,6 +55,18 @@ The spike pins a deliberately narrow project profile:
 - an app version cannot be reused for different bytes or capabilities;
 - capability expansion requires an explicit approval callback;
 - verification returns a proposed next state and `persistenceRequired: true`.
+
+A signed root that this client refuses locks it out of every later one, because roots are
+taken in order and a published one does not change. So a root is accepted if a threshold of
+the old and of its own keys signed it, whatever else stands in its signatures or roles.
+python-tuf 7.0.1 also accepts the following, which the profile refuses **on purpose**; a
+repository for this client must not publish such a root:
+
+- a key of another type than Ed25519, also one that no role uses;
+- a key ID that is not the SHA-256 of its key object;
+- more than 32 signatures, 64 keys or 64 KiB;
+- a repeated JSON key, or a number above 2^53 - 1;
+- another `spec_version` than 1.0.35.
 
 ## Current tests
 

@@ -41,7 +41,7 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   `pipefail`.
 - Vergleich ganzer TUF-Refreshes mit dem `Updater` von python-tuf 7.0.1
   (`spike/tuf-offline-metadata/differential/compare-refresh.mjs`, im Workflow
-  `tuf-ed25519-differential`): 16 Szenarien, 39 Refreshes hintereinander, nach jedem
+  `tuf-ed25519-differential`): 18 Szenarien, 44 Refreshes hintereinander, nach jedem
   Entscheidung, Grund und gespeicherte Versionen; schliesst die Luecke bei der
   Fast-Forward-Recovery (5.3.11). Zwei Abweichungen sind begruendet: werden nur die
   Snapshot-Schluessel gewechselt, erholt sich python-tuf nicht, dieser Client schon.
@@ -157,7 +157,23 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   hatte. An einem solchen Root waere er nie mehr vorbeigekommen, auch nicht an der Korrektur.
   Beides wird jetzt angenommen; eine leere Signatur zaehlt nicht, fuer eine nicht
   erfuellbare Rolle wird weiter nichts angenommen. Ausserdem prueft der Refresh jede Datei,
-  bevor er die naechste anfordert. Zusammen 19 neue Mutanten.
+  bevor er die naechste anfordert.
+- TUF-Pruefkern, Befunde aus der Review von #69 (2026-12-26): Ein gueltig signierter Root
+  sperrte den Client auch dann aus, wenn daneben eine Signatur in anderem Format stand, eine
+  Signatur in Grossbuchstaben geschrieben war oder eine Rolle einen Schluessel nannte, den
+  der Root nicht enthaelt. Der Vergleich von 34 Root-Varianten mit python-tuf fand dazu
+  einen Fehler, der jede Datei betraf: Steuerzeichen in Texten (etwa ein Zeilenumbruch)
+  gingen als JSON-Escape in die Signaturpruefung ein statt als das Zeichen selbst, wie OLPC
+  Canonical JSON es verlangt; eine von anderen Werkzeugen richtig signierte Datei galt als
+  unsigniert. Was das Profil weiterhin absichtlich ablehnt, steht im README des Spikes.
+- `npm test` war unter Windows rot oder meldete ungenannte Auslassungen. 46 Tests, die dort
+  nicht laufen koennen, stehen jetzt mit Grund in `tests/expected-skips.json`, und
+  `security-ci` hat einen beratenden Job `npm test on Windows`.
+- `npm run ci:required` liess Gates durch, die nicht fehlschlagen koennen: ein Ergebnis, das
+  nur ausgegeben oder im Kommentar genannt wird, `if: false`, `!main` im Branch-Filter, ein
+  zweiter Job mit demselben Namen aus einer Matrix, `pipefail` nach der Pipe und eine Pipe in
+  `"$(...)"`. Bekannte Grenzen stehen im Kopf der Datei. `npm test` lehnt eine Auslassung ab,
+  deren Name in der Datei zweimal vorkommt.
 - Activation-Store, Kontogrenze des Store-Orts (2026-12-02; offener Punkt aus
   `todo/` vom 2026-11-03). Bisher lehnte der Store nur einen weltbeschreibbaren
   oder fremden Root ab. Ein gruppenbeschreibbarer Root und ein Elternverzeichnis,

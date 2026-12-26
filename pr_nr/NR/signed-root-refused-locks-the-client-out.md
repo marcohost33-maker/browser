@@ -32,11 +32,22 @@ Gefunden hat es die offizielle TUF-Suite (`test_invalid_sig_in_valid_metadata`,
 ## Behebung
 
 - Eine leere Signatur zaehlt nicht, macht die Datei aber nicht ungueltig. Alles andere, was
-  keine Ed25519-Signatur ist, wird weiter abgelehnt.
+  keine Ed25519-Signatur ist, wurde zunaechst weiter abgelehnt (siehe Nachtrag).
 - Der Root mit der unerfuellbaren Schwelle wird angenommen. Fuer die Rolle selbst reicht
   dann keine Zahl von Signaturen, ihre Dateien werden abgelehnt, bis der naechste Root es
   richtet.
 - Beide Faelle stehen im Vergleich mit python-tuf und in den Unit-Tests; drei Mutanten.
+
+## Nachtrag: die erste Behebung war zu eng
+
+Eine Review von #69 zeigte am selben Tag einen weiteren Root derselben Art: gueltig
+signiert, dazu eine Signatur eines fremden Schluessels in anderem Format. Behoben war nur
+der Fall gewesen, den die Suite gezeigt hatte, nicht die Klasse. Erst 34 Varianten eines
+richtig signierten Roots, beiden Clients vorgelegt, zeigten den Rest: Signatur eines eigenen
+Schluessels in anderem Format, Hex in Grossbuchstaben, Rolle mit einem Schluessel, den der
+Root nicht enthaelt, und einen Fehler in der kanonischen Form
+(`canonical-form-checked-against-itself.md`). Jetzt gilt: reicht die Schwelle, wird der Root
+angenommen, gleich was sonst zwischen den Signaturen steht.
 
 ## Lehre
 
@@ -44,3 +55,6 @@ Vor jeder strengen Regel fragen: **Kann die Gegenseite sie nach einer Ablehnung 
 reparieren?** Wenn nicht, gehoert die Strenge an die Stelle, an der die Daten benutzt
 werden, nicht an die, an der sie ankommen. Offen bleibt derselbe Punkt bei der genauen
 Versionsnummer der Spezifikation (`spec_version`), siehe `todo/README.md`.
+
+Und: **Nach einem Fund die Klasse durchprobieren, nicht den Fall beheben.** Eine Liste von
+Varianten gegen eine zweite Implementierung kostet eine halbe Stunde.

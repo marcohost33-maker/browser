@@ -10,7 +10,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { compareExact } from '../../scripts/lib/evidence-set.js';
-import { evaluateRun, LEDGER_SCHEMA, main, plannedFiles, readLedger, runSuite } from '../../scripts/run-tests.js';
+import { evaluateRun, isReferenceRun, LEDGER_SCHEMA, main, plannedFiles, readLedger, runSuite } from '../../scripts/run-tests.js';
 
 const directories = [];
 after(() => {
@@ -93,6 +93,18 @@ test('a failing test, and a listed skip that is stale or has to run in CI, are r
   const skips = [entry({ ci: 'runs' })];
   assert.deepEqual((await codes(skipping, { skips })).codes, []);
   assert.deepEqual((await codes(skipping, { skips, ci: true })).codes, ['SKIP_NOT_ALLOWED']);
+  // Only CI on Linux can run every test; elsewhere the ledger says which ones cannot.
+  assert.deepEqual([['true', 'linux'], ['true', 'win32'], ['true', 'darwin'], [undefined, 'linux']]
+    .map(([CI, platform]) => isReferenceRun({ CI }, platform)), [true, false, false, false]);
+});
+
+test('a skipped test whose name another test has as well is refused, listed or not', async () => {
+  const twice = (second) => ({ 'a.test.js': `${HEAD}test('x', { skip: true }, () => {});\ntest('${second}', () => {});\n` });
+  const skips = [entry()];
+  assert.deepEqual((await codes(twice('y'), { skips })).codes, []);
+  assert.deepEqual((await codes(twice('x'), { skips })).codes, ['SKIP_AMBIGUOUS']);
+  // Two tests that run may share a name: nothing in the ledger depends on it.
+  assert.deepEqual((await codes({ 'a.test.js': `${GOOD}test('good', () => {});\n` })).codes, []);
 });
 
 test('a scoped run plans only its scope and leaves other ledger entries alone', async () => {

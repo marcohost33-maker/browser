@@ -114,6 +114,17 @@ cases.push(makeCase({
   note: 'Exercises canonical object-key ordering across BMP and astral Unicode code points.',
 }));
 
+cases.push(makeCase({
+  name: 'valid-control-characters-in-strings',
+  expected: 'accept',
+  chain: buildChain({
+    mutateTargets(metadata) {
+      metadata.signed['x-note\t'] = 'first line\nsecond line\u0000';
+    },
+  }),
+  note: 'OLPC canonical JSON signs a control character as it is. Only python-tuf can see a drift: the corpus is signed with the canonicalBytes() under test.',
+}));
+
 {
   const chain = buildChain();
   const original = chain.objects.timestamp.signatures[0].sig;

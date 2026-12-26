@@ -33,7 +33,8 @@ export const DEFAULT_LIMITS = Object.freeze({
 
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 const HEX_64 = /^[0-9a-f]{64}$/;
-const HEX_128 = /^[0-9a-f]{128}$/;
+// The specification asks for hex, not for a case; python-tuf reads both.
+const ED25519_SIGNATURE = /^[0-9a-f]{128}$/i;
 const TUF_UTC_SECONDS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 export class TufSpikeError extends Error {
@@ -99,6 +100,12 @@ function compareUnicodeCodePoints(left, right) {
   }
 }
 
+/**
+ * OLPC canonical JSON escapes `"` and `\` and nothing else: a line break stays one byte.
+ * JSON.stringify() would write `\n`, and a file signed elsewhere would count as unsigned.
+ */
+const canonicalString = (value) => `"${value.replace(/["\\]/g, '\\$&')}"`;
+
 function canonicalJsonValue(value, label, state, depth) {
   state.nodes += 1;
   if (state.nodes > state.maxNodes) {
@@ -114,7 +121,7 @@ function canonicalJsonValue(value, label, state, depth) {
 
   if (typeof value === 'string') {
     assertStringWellFormed(value, label);
-    return JSON.stringify(value);
+    return canonicalString(value);
   }
 
   if (typeof value === 'number') {
@@ -147,7 +154,7 @@ function canonicalJsonValue(value, label, state, depth) {
     for (const key of keys) assertStringWellFormed(key, `${label} key`);
     keys.sort(compareUnicodeCodePoints);
     return `{${keys.map((key) => (
-      `${JSON.stringify(key)}:${canonicalJsonValue(value[key], `${label}.${key}`, state, depth + 1)}`
+      `${canonicalString(key)}:${canonicalJsonValue(value[key], `${label}.${key}`, state, depth + 1)}`
     )).join(',')}}`;
   } finally {
     state.active.delete(value);
@@ -162,6 +169,9 @@ function canonicalJsonValue(value, label, state, depth) {
  * matching the OLPC canonical JSON used by python-tuf/securesystemslib, and explicit
  * depth/node bounds. Raw JSON parsing and duplicate-key rejection remain
  * outside this spike.
+ *
+ * The result is made to be signed and hashed. With a control character in a string it is
+ * no valid JSON, as OLPC defines it; it is never parsed.
  */
 export function canonicalJson(value, label = '$', limits = DEFAULT_LIMITS) {
   return canonicalJsonValue(value, label, {
@@ -327,14 +337,10 @@ function assertRootShape(rootSigned, limits) {
     if (unique.size !== role.keyids.length) {
       fail('DUPLICATE_ROLE_KEY', `${roleName} contains duplicate key ids`);
     }
-    // A threshold above the key count is not refused here: nobody can sign for that role,
-    // so its metadata is refused, and the next root can repair it. Refusing the root
-    // itself would lock the client out of every later one.
-    for (const keyId of unique) {
-      if (!Object.hasOwn(rootSigned.keys, keyId)) {
-        fail('UNKNOWN_ROLE_KEY', `${roleName} references an unknown key: ${keyId}`);
-      }
-    }
+    // Two mistakes are not refused here: a threshold above the key count, and a key id
+    // that `keys` does not have. At worst nobody can sign for that role; its metadata is
+    // then refused, and the next root can repair it. Refusing the root itself would lock
+    // the client out of every later one.
   }
 }
 
@@ -353,19 +359,21 @@ function verifyRoleSignatures(metadata, trustedRootSigned, roleName, limits) {
   for (const signature of metadata.signatures) {
     if (!isPlainObject(signature)
         || typeof signature.keyid !== 'string'
-        || typeof signature.sig !== 'string'
-        || (signature.sig !== '' && !HEX_128.test(signature.sig))) {
-      fail('INVALID_SIGNATURE', `${roleName} contains a malformed signature`);
+        || !Object.hasOwn(signature, 'sig')) {
+      fail('INVALID_SIGNATURE', `${roleName} contains an entry that is no signature`);
     }
     if (seen.has(signature.keyid)) {
       fail('DUPLICATE_SIGNATURE', `${roleName} repeats signature key ${signature.keyid}`);
     }
     seen.add(signature.keyid);
 
-    // '' is the placeholder of a signer who has not signed yet; tuf-on-ci publishes it.
-    if (signature.sig === '' || !role.keyids.includes(signature.keyid)) continue;
+    // What is no Ed25519 signature of this role is not counted, and refuses nothing: a
+    // key of another type may have signed too, and tuf-on-ci publishes '' for a signer
+    // who has not signed yet. If the threshold is met without it, the file is signed.
+    if (!role.keyids.includes(signature.keyid)) continue;
+    if (typeof signature.sig !== 'string' || !ED25519_SIGNATURE.test(signature.sig)) continue;
+    if (!Object.hasOwn(trustedRootSigned.keys, signature.keyid)) continue;
     const key = trustedRootSigned.keys[signature.keyid];
-    if (!key) continue;
 
     const ok = verifySignature(
       null,

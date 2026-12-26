@@ -50,6 +50,22 @@ function rootWithPlaceholder(version, { snapshotThreshold = 1 } = {}) {
   return root;
 }
 
+/** Signed by its threshold, once in capitals, next to signatures that count for nothing. */
+function rootWithOtherSignatures(version) {
+  const root = rootMetadata({ version, rootNames: ['rootA', 'rootB', 'rootC'], signerNames: ['rootA', 'rootB'] });
+  root.signatures[1].sig = root.signatures[1].sig.toUpperCase();
+  root.signatures.push({ keyid: KEYS.rootC.keyId, sig: '00' }, { keyid: 'f'.repeat(64), sig: '30'.repeat(71) });
+  return root;
+}
+
+/** Its snapshot role names a key that `keys` does not have. */
+function rootWithMissingKey(version) {
+  const root = rootMetadata({ version });
+  root.signed.roles.snapshot.keyids = ['f'.repeat(64)];
+  resign(root, ['rootA', 'rootB']);
+  return root;
+}
+
 export function scenarios() {
   const honest = { mirror: repository([], chain(2, 2, 2)), expect: accept(1, 2, 2, 2) };
   const forwarded = (timestamp, snapshot, targets) => ({
@@ -66,6 +82,19 @@ export function scenarios() {
     {
       name: 'a-root-with-an-unsigned-placeholder-is-accepted',
       steps: [honest, { mirror: repository([rootWithPlaceholder(2)], chain(3, 3, 3)), expect: accept(2, 3, 3, 3) }],
+    },
+    {
+      name: 'a-signed-root-is-accepted-whatever-else-is-in-its-signatures',
+      steps: [honest, { mirror: repository([rootWithOtherSignatures(2)], chain(3, 3, 3)), expect: accept(2, 3, 3, 3) }],
+    },
+    {
+      name: 'a-role-that-names-a-missing-key-is-repaired-by-the-next-root',
+      control: 'a-root-with-an-unsigned-placeholder-is-accepted',
+      steps: [
+        honest,
+        { mirror: repository([rootWithMissingKey(2)], chain(3, 3, 3)), expect: refuse(2, 'SIGNATURE_THRESHOLD', 'UnsignedMetadataError') },
+        { mirror: repository([rootWithMissingKey(2), root2({ version: 3 })], chain(3, 3, 3)), expect: accept(3, 3, 3, 3) },
+      ],
     },
     {
       name: 'a-role-nobody-can-sign-is-repaired-by-the-next-root',

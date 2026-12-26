@@ -14,7 +14,9 @@
 //
 //   files  the test files git knows (tracked, or new and not ignored)
 //   skips  tests/expected-skips.json: exact file and test, when it does run, what
-//          covers it until then, and whether CI has to run it (`"ci": "runs"`)
+//          covers it until then, and whether CI has to run it (`"ci": "runs"`). That
+//          holds for CI on Linux; other platforms cannot run every test, and there
+//          the ledger only says which ones
 //
 // Exit codes: 0 complete and green, 1 failed or incomplete, 2 wrong usage or no plan.
 
@@ -137,7 +139,7 @@ export function evaluateRun({ planned, events, skips, exitCode, ci, noSkips = fa
   for (const file of coverage.unexpected) report('FILE_NOT_PLANNED', `${file} ran but is not in the plan`);
 
   const listed = new Map(skips.map((entry) => [skipKey(entry.file, entry.test), entry]));
-  const observed = new Set();
+  const observed = new Map();
   const skipped = [];
   const perFile = [];
   let counted = 0;
@@ -155,7 +157,7 @@ export function evaluateRun({ planned, events, skips, exitCode, ci, noSkips = fa
     counted += counts.tests;
     for (const test of tests) {
       const key = skipKey(file, test.test);
-      observed.add(key);
+      observed.set(key, (observed.get(key) ?? 0) + 1);
       if (test.todo !== null) report('TODO_TEST', `${file} › ${test.test}: a todo test may fail without failing the run`);
       if (test.skip === null) continue;
       const entry = listed.get(key);
@@ -164,6 +166,11 @@ export function evaluateRun({ planned, events, skips, exitCode, ci, noSkips = fa
         report('SKIP_NOT_ALLOWED', `${file} › ${test.test} has to run here: ${entry.runs_when}`);
       }
       skipped.push({ file, test: test.test, reason: test.skip, covered_by: entry?.covered_by ?? null });
+    }
+    // The ledger knows a test by its name. Of two with the same name it cannot say which.
+    for (const name of new Set(tests.filter(({ skip }) => skip !== null).map(({ test }) => test))) {
+      const times = observed.get(skipKey(file, name));
+      if (times > 1) report('SKIP_AMBIGUOUS', `${file} › ${name}: ${times} tests have this name, and one of them was skipped`);
     }
     perFile.push({ file, tests: counts.tests, passed: counts.passed, skipped: counts.skipped });
   }
@@ -206,8 +213,11 @@ function readEvents(file, root) {
   });
 }
 
+/** Whether entries with `ci: "runs"` have to run here. */
+export const isReferenceRun = (env, platform) => env.CI === 'true' && platform === 'linux';
+
 /** Run the planned files below `scopes` in `root` and evaluate the run. */
-export async function runSuite({ root, scopes, noSkips, ci = process.env.CI === 'true', stdio = 'inherit' }) {
+export async function runSuite({ root, scopes, noSkips, ci = isReferenceRun(process.env, process.platform), stdio = 'inherit' }) {
   const planned = plannedFiles(root, scopes);
   const ledgerFile = path.join(root, LEDGER);
   const skips = readLedger(readFileSync(ledgerFile, 'utf8'));

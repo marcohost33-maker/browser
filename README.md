@@ -116,8 +116,8 @@ Use `npm run verify:local -- --with-network` to include the live npm audit. The
 local toolchain-version check is advisory; CI owns exact-version enforcement.
 
 `npm test` fails if a test file did not run or a skip is not listed in
-`tests/expected-skips.json`. The browser tests need an installed Chrome or Chromium
-from version 152:
+`tests/expected-skips.json`. On Windows it runs every test that can run there. The browser
+tests need an installed Chrome or Chromium from version 152:
 
 ```bash
 BROWSER_BIN=/usr/bin/google-chrome npm test -- tests/e2e

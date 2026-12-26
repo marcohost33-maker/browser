@@ -418,24 +418,60 @@ test('rejects duplicate signature key ids instead of counting them twice', () =>
   }));
 });
 
-test('an empty signature is a signer who has not signed yet, nothing else is tolerated', () => {
+test('a root signed by its threshold is accepted, whatever else stands between the signatures', () => {
   const oldRoot = rootMetadata();
-  const names = ['rootA', 'rootB', 'rootC'];
-  const root = (signerNames, sig) => {
-    const candidate = rootMetadata({ version: 2, rootNames: names, signerNames });
-    for (const name of names.filter((entry) => !signerNames.includes(entry))) {
-      candidate.signatures.push({ keyid: KEYS[name].keyId, sig });
-    }
+  const root = (signerNames, ...others) => {
+    const candidate = rootMetadata({ version: 2, rootNames: ['rootA', 'rootB', 'rootC'], signerNames });
+    candidate.signatures.push(...others);
     return candidate;
   };
-  assert.equal(updateRootChain(oldRoot, [root(['rootA', 'rootB'], '')], NOW).root.signed.version, 2);
-  assertCode('SIGNATURE_THRESHOLD', () => updateRootChain(oldRoot, [root(['rootA'], '')], NOW));
-  for (const sig of ['00', ' ', 'z'.repeat(128), null]) {
-    assertCode('INVALID_SIGNATURE', () => updateRootChain(oldRoot, [root(['rootA', 'rootB'], sig)], NOW));
+  const accepted = (candidate, label) => assert.doesNotThrow(() => updateRootChain(oldRoot, [candidate], NOW), label);
+  const unsigned = (candidate) => assertCode('SIGNATURE_THRESHOLD', () => updateRootChain(oldRoot, [candidate], NOW));
+  const unknown = 'f'.repeat(64);
+  const signed = root(['rootA', 'rootB']);
+
+  // '' is a signer who has not signed yet (tuf-on-ci); 71 bytes is what ECDSA has.
+  for (const sig of ['', '00', ' ', 'z'.repeat(128), '30'.repeat(71), '00'.repeat(64), null]) {
+    for (const keyid of [KEYS.rootC.keyId, KEYS.targetsA.keyId, unknown]) {
+      const other = { keyid, sig };
+      accepted(root(['rootA', 'rootB'], other), JSON.stringify(other));
+      unsigned(root(['rootA'], other));
+    }
   }
-  const repeated = root(['rootA', 'rootB'], '');
-  repeated.signatures.push({ ...repeated.signatures[0], sig: '' });
-  assertCode('DUPLICATE_SIGNATURE', () => updateRootChain(oldRoot, [repeated], NOW));
+
+  // Hex in capitals is the same signature; one with something behind it is none.
+  const [first, second] = signed.signatures;
+  accepted(root([], first, { ...second, sig: second.sig.toUpperCase() }), 'capitals');
+  unsigned(root([], first, { ...second, sig: `${second.sig}zz` }));
+
+  // An entry without these two fields is no signature at all, and a key id is there once.
+  for (const entry of ['x', null, { keyid: unknown }, { sig: '' }, { keyid: 1, sig: '' }]) {
+    assertCode('INVALID_SIGNATURE', () => updateRootChain(oldRoot, [root(['rootA', 'rootB'], entry)], NOW));
+  }
+  assertCode('DUPLICATE_SIGNATURE', () => updateRootChain(oldRoot, [root(['rootA', 'rootB'], { ...first, sig: '' })], NOW));
+});
+
+test('a role that names a key the root does not have cannot sign, and does not refuse the root', () => {
+  const missing = 'f'.repeat(64);
+  const root = (keyids) => {
+    const candidate = rootMetadata({ version: 2 });
+    candidate.signed.roles.timestamp.keyids = keyids;
+    resign(candidate, ['rootA', 'rootB']);
+    return candidate;
+  };
+  const verify = (candidate) => verifyOfflineBundle({
+    trustedState: trustedState(rootMetadata()),
+    bundle: updateBundle({ root: rootMetadata(), roots: [candidate] }),
+    targetPath: TARGET_PATH,
+    now: NOW,
+  });
+  assert.equal(verify(root([KEYS.timestampA.keyId, missing])).nextState.root.signed.version, 2);
+  assert.equal(updateRootChain(rootMetadata(), [root([missing])], NOW).root.signed.version, 2);
+  assertCode('SIGNATURE_THRESHOLD', () => verify(root([missing])));
+});
+
+test('canonical JSON escapes only the quote and the backslash (OLPC)', () => {
+  assert.equal(canonicalJson({ 'b\n': 'a\tb\u0000', a: '"\\/\u007f\u2028' }), '{"a":"\\"\\\\/\u007f\u2028","b\n":"a\tb\u0000"}');
 });
 
 test('root rotation requires the old and new root thresholds', () => {

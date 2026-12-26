@@ -104,7 +104,8 @@ records: only python-tuf's own `RepositoryError` hierarchy (its serialization
 errors included) is `category: "repository"`; anything else is `oracle-fault` and
 never counts as a rejection, also for profile observations. The timestamp rollback
 case got its own control (`accept-newer-timestamp-over-trusted-timestamp`), so the
-corpus now holds 24 cases (22 conformance). `generate-corpus.mjs` refuses to write
+corpus then held 24 cases (22 conformance); `valid-control-characters-in-strings` came
+later. `generate-corpus.mjs` refuses to write
 a reject case without these fields. Seven forgery tests in
 `tests/tuf/tuf-differential-gates.test.js` show each rule failing for its own
 reason.
@@ -118,7 +119,7 @@ directory, against the same sequence of repository states:
 
 | File | Role |
 |---|---|
-| `generate-refresh-corpus.mjs` | 16 scenarios, 39 refreshes, with the expected answer of each step |
+| `generate-refresh-corpus.mjs` | 18 scenarios, 44 refreshes, with the expected answer of each step |
 | `browser-refresh-oracle.mjs`, `python_tuf_refresh_oracle.py` | run the scenarios, no network |
 | `compare-refresh.mjs` | compares decision, reason and stored versions after every step |
 
@@ -142,6 +143,16 @@ the specification says. Fixed in `updateStoredRoot()`.
 Two more scenarios came from the official conformance suite and python-tuf agrees with it:
 a root with an empty signature, and a root with a role that nobody can sign for until the
 next root repairs it. This client had refused both roots, and with them all later ones.
+
+A review of the pull request then named another root of that kind: signed by its threshold,
+with one more signature of an unknown key in another format. That was the reason to ask
+both clients about 34 variants of a correctly signed root instead of one. Four more
+differences came out, all fixed: a signature of a root key in another format, one in
+capital hex, a role that names a key the root does not have, and **a control character in
+any string**. The last one concerned every file, not only roots: OLPC canonical JSON signs a
+line break as it is, this client had signed and checked it as `\n`. The corpus could not
+show it, because it is signed with the function under test and no string in it had one.
+What still differs is listed in `../README.md`.
 
 **Two known differences**, both after a rotation of the snapshot key alone. In both this
 client recovers and python-tuf does not.
@@ -180,7 +191,9 @@ crashes. Counts are therefore read from that artifact; this README states none.
 | `retained-version-binding-removed` (#55 version comparison removed) | unit suite only |
 | `client-*` (the mutants of the stateful client, counted in `mutations.json`: trusted-state boundary, ancestor rule, canonical IO path, directory judged on the canonical path, init re-check after `mkdir -p` and its location comparison, private `mkdir`, 5.3.11 reset marker write/order/removal, C5, read-once and read-back, bounded re-read, stale-temp sweep, in-place write, file/directory fsync, durable marker removal) | unit suite only |
 | `client-root-waits-for-*`, `client-root-stored-unverified`, `client-refresh-ignores-stored-root` (when a new root is stored, 5.3.8) | unit suite, whole refreshes against python-tuf |
-| `unsigned-placeholder-refused`, `unreachable-threshold-refuses-root` (a signed root that locks the client out) | unit suite, whole refreshes against python-tuf |
+| `other-signature-refuses-the-file`, `signature-in-capitals-not-counted`, `missing-role-key-refuses-root`, `unreachable-threshold-refuses-root` (a signed root that locks the client out) | unit suite, whole refreshes against python-tuf |
+| `canonical-strings-as-json` (a control character is signed as its JSON escape) | unit suite, python-tuf |
+| `signature-format-not-checked` | unit suite only |
 | `client-*-requested-unverified`, `client-timestamp-stored-alone`, `client-snapshot-floor-from-file-only` (order of request, check and storage) | unit suite only |
 
 `keyid-non-canonical` shows why the keyid check sits in the oracle: a

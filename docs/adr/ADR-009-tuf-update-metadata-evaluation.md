@@ -191,7 +191,11 @@ the crash tests and the single-decision comparison had both passed.
 The official conformance suite of the TUF project now runs against the client as well, in
 the project POUF (`spike/tuf-offline-metadata/conformance/README.md`): 82 of its 128 tests
 apply, 70 pass, 12 differ for a stated reason. It found signed roots that the client
-refused and could never have got past. One departure from the specification stays, on
+refused and could never have got past. A review found one more, and the comparison made for
+it another kind of error: a control character in a string was signed as its JSON escape, not
+as OLPC canonical JSON says, so a correct file from another tool would have counted as
+unsigned. All are fixed; what the profile still refuses on purpose is listed in
+`spike/tuf-offline-metadata/README.md`. One departure from the specification stays, on
 purpose: a timestamp or snapshot is stored only together with the files it leads to, while
 5.4.5 and 5.5.7 store each at once. Before a production client is accepted, its owner has to
 confirm this or choose the literal reading.
