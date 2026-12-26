@@ -418,6 +418,26 @@ test('rejects duplicate signature key ids instead of counting them twice', () =>
   }));
 });
 
+test('an empty signature is a signer who has not signed yet, nothing else is tolerated', () => {
+  const oldRoot = rootMetadata();
+  const names = ['rootA', 'rootB', 'rootC'];
+  const root = (signerNames, sig) => {
+    const candidate = rootMetadata({ version: 2, rootNames: names, signerNames });
+    for (const name of names.filter((entry) => !signerNames.includes(entry))) {
+      candidate.signatures.push({ keyid: KEYS[name].keyId, sig });
+    }
+    return candidate;
+  };
+  assert.equal(updateRootChain(oldRoot, [root(['rootA', 'rootB'], '')], NOW).root.signed.version, 2);
+  assertCode('SIGNATURE_THRESHOLD', () => updateRootChain(oldRoot, [root(['rootA'], '')], NOW));
+  for (const sig of ['00', ' ', 'z'.repeat(128), null]) {
+    assertCode('INVALID_SIGNATURE', () => updateRootChain(oldRoot, [root(['rootA', 'rootB'], sig)], NOW));
+  }
+  const repeated = root(['rootA', 'rootB'], '');
+  repeated.signatures.push({ ...repeated.signatures[0], sig: '' });
+  assertCode('DUPLICATE_SIGNATURE', () => updateRootChain(oldRoot, [repeated], NOW));
+});
+
 test('root rotation requires the old and new root thresholds', () => {
   const oldRoot = rootMetadata();
   const candidate = rootMetadata({

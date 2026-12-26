@@ -96,18 +96,21 @@ node --test "tests/tuf/*.test.js"
 The fixtures use deterministic test-only Ed25519 seeds derived from public labels;
 no reusable private key material is stored.
 
+Networking, consistent-snapshot names and the stored state are in
+[`client/`](client/README.md), the comparison with python-tuf in
+[`differential/`](differential/README.md), the official TUF test suite in
+[`conformance/`](conformance/README.md).
+
 ## Explicitly not implemented
 
 - complete schema validation and a final application-ID grammar;
 - delegated targets roles and path traversal through delegation graphs;
-- repository/mirror networking and consistent-snapshot filenames;
 - target streaming from an untrusted source;
-- durable monotonic-state storage, locking or crash consistency;
+- locking against a second client on the same metadata directory;
 - atomic coupling of metadata persistence and package activation;
 - package/container verification from ADR-007a;
 - root threshold-loss out-of-band recovery;
 - real publisher admission, namespace authority or consent UI;
-- independent implementation differential testing;
 - production key custody, HSM integration, revocation operations or audit logging.
 
 These omissions are acceptance blockers, not future claims.
@@ -148,6 +151,7 @@ object is accepted only if it is canonically identical, otherwise the core fails
 with `RAW_METADATA_MISMATCH`. The byte-ingress functions pass raw bytes only, after
 bounding the root chain by count and each file by size before any copy.
 
-Upstream TUF v1.0.36 is now available, but this research POUF remains pinned to
-v1.0.35 until the specification delta is reviewed separately. A version bump is not
-part of this raw-ingress change.
+Upstream TUF is at v1.0.37 (2026-10-08). This research POUF stays at v1.0.35: the
+reviewed difference concerns delegated targets only, which this spike does not have.
+The reasons and the condition for moving are in ADR-009 (amendments 2026-11-03 and
+2026-12-26).

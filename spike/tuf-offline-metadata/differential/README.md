@@ -109,10 +109,56 @@ a reject case without these fields. Seven forgery tests in
 `tests/tuf/tuf-differential-gates.test.js` show each rule failing for its own
 reason.
 
-Not covered here: fast-forward recovery after a key rotation (5.3.11). python-tuf
-does not implement it inside `TrustedMetadataSet`; the old files simply fail
-verification under the new root when its `Updater` loads them. That path stays
-covered by the client tests (C2 to C6) and the crash matrices, not differentially.
+## Whole refreshes against the `Updater`
+
+A single decision cannot show what a client *keeps* when a refresh fails, nor how it
+recovers after a key rotation (5.3.11). The second comparison therefore runs two full
+clients, `refreshClient()` and `tuf.ngclient.Updater`, each with its own metadata
+directory, against the same sequence of repository states:
+
+| File | Role |
+|---|---|
+| `generate-refresh-corpus.mjs` | 16 scenarios, 39 refreshes, with the expected answer of each step |
+| `browser-refresh-oracle.mjs`, `python_tuf_refresh_oracle.py` | run the scenarios, no network |
+| `compare-refresh.mjs` | compares decision, reason and stored versions after every step |
+
+After an accepted step all four stored versions must be as expected, after a refused one
+the root version only. python-tuf stores a verified timestamp or snapshot at once, as 5.4.5
+and 5.5.7 ask, this client only together with the files it leads to. That is a deliberate
+departure, explained in [`../conformance/README.md`](../conformance/README.md). A
+scenario with a refusal names a control that both clients accept at the same step.
+
+**What it found (2026-12-26).** The client verified a new root but stored it only
+together with the rest of the chain. If anything after it failed (no timestamp, a forged
+next root, an expired root), the root was lost, although 5.3.8 requires storing it at
+once. The keys which that root had revoked then still counted: the next mirror could
+serve a chain signed with them, and the client accepted it. Four scenarios
+showed it (`a-verified-root-survives-a-failed-refresh`,
+`a-verified-root-survives-a-forged-one-after-it`,
+`an-expired-root-is-kept-and-ends-the-refresh`,
+`another-root-key-alone-clears-no-floor`); python-tuf answered all of them as
+the specification says. Fixed in `updateStoredRoot()`.
+
+Two more scenarios came from the official conformance suite and python-tuf agrees with it:
+a root with an empty signature, and a root with a role that nobody can sign for until the
+next root repairs it. This client had refused both roots, and with them all later ones.
+
+**Two known differences**, both after a rotation of the snapshot key alone. In both this
+client recovers and python-tuf does not.
+
+- `a-replayed-timestamp-without-a-valid-snapshot-is-no-floor`: a mirror replays a
+  fast-forwarded timestamp whose snapshot no longer verifies. python-tuf stores the
+  timestamp at once, as 5.4.5 says, and then refuses every honest one. This client is
+  protected twice: it does not store it, and the reset of 5.3.11 stays pending until a
+  whole new chain is stored.
+- `rotated-snapshot-key-clears-a-forwarded-snapshot`: the client itself had accepted the
+  fast-forwarded files before the rotation.
+
+For the second case: 5.3.11 deletes
+timestamp *and* snapshot when either key changed. python-tuf keeps a timestamp that still
+verifies, and with it the snapshot version recorded there. The comparison expects exactly
+these answers; if a later python-tuf release changes one, the comparison fails and this
+note has to change.
 
 ## Mutation evidence
 
@@ -133,6 +179,9 @@ crashes. Counts are therefore read from that artifact; this README states none.
 | `snapshot-`, `targets-`, `timestamp-rollback-check-removed` (version floor comparison removed) | unit suite, differential, python-tuf |
 | `retained-version-binding-removed` (#55 version comparison removed) | unit suite only |
 | `client-*` (the mutants of the stateful client, counted in `mutations.json`: trusted-state boundary, ancestor rule, canonical IO path, directory judged on the canonical path, init re-check after `mkdir -p` and its location comparison, private `mkdir`, 5.3.11 reset marker write/order/removal, C5, read-once and read-back, bounded re-read, stale-temp sweep, in-place write, file/directory fsync, durable marker removal) | unit suite only |
+| `client-root-waits-for-*`, `client-root-stored-unverified`, `client-refresh-ignores-stored-root` (when a new root is stored, 5.3.8) | unit suite, whole refreshes against python-tuf |
+| `unsigned-placeholder-refused`, `unreachable-threshold-refuses-root` (a signed root that locks the client out) | unit suite, whole refreshes against python-tuf |
+| `client-*-requested-unverified`, `client-timestamp-stored-alone`, `client-snapshot-floor-from-file-only` (order of request, check and storage) | unit suite only |
 
 `keyid-non-canonical` shows why the keyid check sits in the oracle: a
 self-consistent drift cannot be seen from inside the code under test.
@@ -161,6 +210,7 @@ The workflow emits:
 - Browser decisions;
 - python-tuf decisions;
 - machine-readable comparison report;
+- the same four files for the whole refreshes (`refresh-*.json`);
 - mutation report (`mutations.json`).
 
 Any disagreement in a conformance case fails the workflow. Profile observations

@@ -1398,7 +1398,8 @@ for (const [rotationName, rotation] of Object.entries(ROTATIONS)) {
           }
         }
 
-        crashes += await refreshCrashingAt(second, dir, setup.secondRoutes()) ? 1 : 0;
+        const died = await refreshCrashingAt(second, dir, setup.secondRoutes());
+        crashes += died ? 1 : 0;
         assertFloorsGoneOnceRootMoved(await loadTrustedState(dir), `${context} (after 2)`);
 
         let recovered;
@@ -1407,7 +1408,9 @@ for (const [rotationName, rotation] of Object.entries(ROTATIONS)) {
             metadataDir: dir, metadataUrl: METADATA_URL, now: NOW, fetchImpl: fakeFetch(setup.secondRoutes(), []),
           });
         }, `O3 no recovery: ${context}`);
-        assert.equal(recovered.status, 'metadata-verified', context);
+        // A marker that already names the right root is not written again, so a crash
+        // at that write is not reached and the second refresh was complete.
+        assert.equal(recovered.status, died ? 'metadata-verified' : 'no-update', context);
         assert.equal(recovered.readBack.status, 'verified-from-read-bytes', context);
         assert.deepEqual(await readRoleFiles(dir), { root: setup.nextRoot, ...setup.recovery }, context);
         assert.equal(await markerPresent(dir), false, `O3 marker left: ${context}`);
@@ -1431,12 +1434,12 @@ test('three crashes in a row still recover, and the floors hold afterwards', asy
     const dir = await fastForwardedChainClient(fx, `chain-triple-${i}`, setup);
     assert.equal(await refreshCrashingAt('snapshot.json', dir, setup.firstRoutes()), true);
     assert.equal(await refreshCrashingAt('root.json', dir, setup.secondRoutes()), true);
-    await refreshCrashingAt(third, dir, setup.secondRoutes());
+    const died = await refreshCrashingAt(third, dir, setup.secondRoutes());
     assertFloorsGoneOnceRootMoved(await loadTrustedState(dir), `third crash at ${third}`);
     const recovered = await refreshClient({
       metadataDir: dir, metadataUrl: METADATA_URL, now: NOW, fetchImpl: fakeFetch(setup.secondRoutes(), []),
     });
-    assert.equal(recovered.status, 'metadata-verified', third);
+    assert.equal(recovered.status, died ? 'metadata-verified' : 'no-update', third);
     assert.deepEqual(await readRoleFiles(dir), { root: setup.nextRoot, ...setup.recovery }, third);
     assert.equal(await markerPresent(dir), false, third);
     // O4: the reset is over. A chain below the settled floor is a rollback again.

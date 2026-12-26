@@ -201,7 +201,15 @@ function assertPositiveInteger(value, label) {
   }
 }
 
+function assertValidTime(now) {
+  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) {
+    fail('INVALID_TIME', 'now must be a valid Date');
+  }
+}
+
 function assertNotExpired(expires, fixedStartTime, roleName) {
+  // Compared with an invalid time nothing would ever be expired.
+  assertValidTime(fixedStartTime);
   assertStringWellFormed(expires, `${roleName}.expires`);
   if (!TUF_UTC_SECONDS.test(expires)) {
     fail('INVALID_EXPIRY', `${roleName} expiry must use YYYY-MM-DDTHH:MM:SSZ`);
@@ -319,9 +327,9 @@ function assertRootShape(rootSigned, limits) {
     if (unique.size !== role.keyids.length) {
       fail('DUPLICATE_ROLE_KEY', `${roleName} contains duplicate key ids`);
     }
-    if (role.threshold > unique.size) {
-      fail('INVALID_THRESHOLD', `${roleName} threshold exceeds its key count`);
-    }
+    // A threshold above the key count is not refused here: nobody can sign for that role,
+    // so its metadata is refused, and the next root can repair it. Refusing the root
+    // itself would lock the client out of every later one.
     for (const keyId of unique) {
       if (!Object.hasOwn(rootSigned.keys, keyId)) {
         fail('UNKNOWN_ROLE_KEY', `${roleName} references an unknown key: ${keyId}`);
@@ -346,7 +354,7 @@ function verifyRoleSignatures(metadata, trustedRootSigned, roleName, limits) {
     if (!isPlainObject(signature)
         || typeof signature.keyid !== 'string'
         || typeof signature.sig !== 'string'
-        || !HEX_128.test(signature.sig)) {
+        || (signature.sig !== '' && !HEX_128.test(signature.sig))) {
       fail('INVALID_SIGNATURE', `${roleName} contains a malformed signature`);
     }
     if (seen.has(signature.keyid)) {
@@ -354,7 +362,8 @@ function verifyRoleSignatures(metadata, trustedRootSigned, roleName, limits) {
     }
     seen.add(signature.keyid);
 
-    if (!role.keyids.includes(signature.keyid)) continue;
+    // '' is the placeholder of a signer who has not signed yet; tuf-on-ci publishes it.
+    if (signature.sig === '' || !role.keyids.includes(signature.keyid)) continue;
     const key = trustedRootSigned.keys[signature.keyid];
     if (!key) continue;
 
@@ -385,6 +394,37 @@ function sameRoleKeys(leftRoot, rightRoot, roleName) {
   return canonicalJson(leftKeys) === canonicalJson(rightKeys);
 }
 
+/**
+ * One step of the root update (TUF 5.3.4 and 5.3.5): `candidate` is the next version and
+ * signed by a threshold of the keys of `current` and of its own. Expiry is not checked,
+ * it matters only for the last root (5.3.6, 5.3.10).
+ */
+export function verifyNextRoot(current, candidate, limits = DEFAULT_LIMITS) {
+  assertMetadataLimit(candidate, limits, 'root');
+  assertRoleMetadata(candidate, 'root', undefined, { checkExpiry: false });
+  assertRootShape(candidate.signed, limits);
+
+  if (candidate.signed.version !== current.signed.version + 1) {
+    fail('ROOT_VERSION', 'root versions must advance exactly by one', {
+      trusted: current.signed.version,
+      candidate: candidate.signed.version,
+    });
+  }
+
+  verifyRoleSignatures(candidate, current.signed, 'root', limits);
+  verifyRoleSignatures(candidate, candidate.signed, 'root', limits);
+
+  return {
+    timestampKeysRotated: !sameRoleKeys(current.signed, candidate.signed, 'timestamp'),
+    snapshotKeysRotated: !sameRoleKeys(current.signed, candidate.signed, 'snapshot'),
+  };
+}
+
+/** The last root of an update must not have expired (5.3.10); it stays stored if it has. */
+export function verifyFinalRoot(root, now) {
+  assertNotExpired(root.signed.expires, now, 'root');
+}
+
 export function updateRootChain(trustedRoot, candidates, fixedStartTime, limits = DEFAULT_LIMITS) {
   if (!Array.isArray(candidates)) fail('INVALID_ROOT_CHAIN', 'root candidates must be an array');
   if (candidates.length > boundedLimit(limits, 'rootUpdates')) {
@@ -400,26 +440,13 @@ export function updateRootChain(trustedRoot, candidates, fixedStartTime, limits 
   let snapshotKeysRotated = false;
 
   for (const candidate of candidates) {
-    assertMetadataLimit(candidate, limits, 'root');
-    assertRoleMetadata(candidate, 'root', fixedStartTime, { checkExpiry: false });
-    assertRootShape(candidate.signed, limits);
-
-    if (candidate.signed.version !== current.signed.version + 1) {
-      fail('ROOT_VERSION', 'root versions must advance exactly by one', {
-        trusted: current.signed.version,
-        candidate: candidate.signed.version,
-      });
-    }
-
-    verifyRoleSignatures(candidate, current.signed, 'root', limits);
-    verifyRoleSignatures(candidate, candidate.signed, 'root', limits);
-
-    timestampKeysRotated ||= !sameRoleKeys(current.signed, candidate.signed, 'timestamp');
-    snapshotKeysRotated ||= !sameRoleKeys(current.signed, candidate.signed, 'snapshot');
+    const step = verifyNextRoot(current, candidate, limits);
+    timestampKeysRotated ||= step.timestampKeysRotated;
+    snapshotKeysRotated ||= step.snapshotKeysRotated;
     current = candidate;
   }
 
-  assertNotExpired(current.signed.expires, fixedStartTime, 'root');
+  verifyFinalRoot(current, fixedStartTime);
   return { root: current, timestampKeysRotated, snapshotKeysRotated };
 }
 
@@ -487,15 +514,20 @@ function assertDigest(actual, expected, code, label) {
   }
 }
 
-function verifyMetadataDescriptor(metadata, descriptor, label, limits, rawBytes = undefined) {
+function assertMetadataDescriptor(descriptor, label) {
   if (!isPlainObject(descriptor)
       || !Number.isSafeInteger(descriptor.length)
       || descriptor.length < 0
       || !isPlainObject(descriptor.hashes)
+      || typeof descriptor.hashes.sha256 !== 'string'
       || !Number.isSafeInteger(descriptor.version)
       || descriptor.version < 1) {
     fail('INVALID_META_DESCRIPTOR', `${label} descriptor is invalid`);
   }
+}
+
+function verifyMetadataDescriptor(metadata, descriptor, label, limits, rawBytes = undefined) {
+  assertMetadataDescriptor(descriptor, label);
 
   // TUF metadata-file descriptors bind the file bytes, not a canonicalized
   // reconstruction of the envelope. Signature verification remains over the
@@ -720,6 +752,95 @@ function trustedSnapshotTargetVersion(trustedState) {
 }
 
 /**
+ * The three steps after the root: TUF 5.4, 5.5 and 5.6. Each makes every check the
+ * specification asks for before the file is stored, and before anything it names is
+ * requested. verifyTopLevelMetadata() runs them over a whole bundle, the stateful client
+ * (client/client-core.mjs) one by one, so both apply the same rules.
+ *
+ * `root` is the trusted root, `metadata` the parsed file and `rawBytes` its bytes as
+ * received. `trustedVersions` are the rollback floors; 0 is none.
+ */
+export function verifyNewTimestamp({ root, metadata, rawBytes, trustedVersions, now, limits = DEFAULT_LIMITS }) {
+  assertMetadataLimit(metadata, limits, 'timestamp', rawBytes);
+  assertRoleMetadata(metadata, 'timestamp', now, { checkExpiry: false });
+  verifyRoleSignatures(metadata, root.signed, 'timestamp', limits);
+
+  if (metadata.signed.version < trustedVersions.timestamp) {
+    fail('TIMESTAMP_ROLLBACK', 'timestamp version rolled back');
+  }
+  if (metadata.signed.version === trustedVersions.timestamp && trustedVersions.timestamp !== 0) {
+    return { status: 'no-update' };
+  }
+
+  assertNotExpired(metadata.signed.expires, now, 'timestamp');
+
+  const snapshotDescriptor = assertTimestampMetaMap(metadata)['snapshot.json'];
+  assertMetadataDescriptor(snapshotDescriptor, 'snapshot');
+  if (snapshotDescriptor.version < trustedVersions.snapshot) {
+    fail('SNAPSHOT_ROLLBACK', 'timestamp points to an older snapshot version');
+  }
+  return { status: 'metadata-verified', snapshotDescriptor };
+}
+
+/** `descriptor` is what the trusted timestamp says about the snapshot. */
+export function verifyNewSnapshot({
+  root, metadata, rawBytes, descriptor, trustedTargetsVersion, now, limits = DEFAULT_LIMITS,
+}) {
+  verifyMetadataDescriptor(metadata, descriptor, 'snapshot', limits, rawBytes);
+  assertRoleMetadata(metadata, 'snapshot', now, { checkExpiry: false });
+  verifyRoleSignatures(metadata, root.signed, 'snapshot', limits);
+  if (metadata.signed.version !== descriptor.version) {
+    fail('SNAPSHOT_VERSION', 'snapshot version does not match timestamp metadata');
+  }
+
+  assertNotExpired(metadata.signed.expires, now, 'snapshot');
+
+  const snapshotMeta = assertMetaMap(metadata, limits);
+  const targetsDescriptor = snapshotMeta['targets.json'];
+  assertMetadataDescriptor(targetsDescriptor, 'targets');
+  if (targetsDescriptor.version < trustedTargetsVersion) {
+    fail('TARGETS_ROLLBACK', 'snapshot points to an older targets version');
+  }
+  return { snapshotMeta, targetsDescriptor };
+}
+
+/** `descriptor` is what the trusted snapshot says about the targets. */
+export function verifyNewTargets({ root, metadata, rawBytes, descriptor, now, limits = DEFAULT_LIMITS }) {
+  verifyMetadataDescriptor(metadata, descriptor, 'targets', limits, rawBytes);
+  assertRoleMetadata(metadata, 'targets', now, { checkExpiry: false });
+  verifyRoleSignatures(metadata, root.signed, 'targets', limits);
+  if (metadata.signed.version !== descriptor.version) {
+    fail('TARGETS_VERSION', 'targets version does not match snapshot metadata');
+  }
+
+  assertNotExpired(metadata.signed.expires, now, 'targets');
+
+  if (!isPlainObject(metadata.signed.targets)) {
+    fail('INVALID_TARGETS', 'targets metadata must contain a targets object');
+  }
+  const targetEntries = Object.keys(metadata.signed.targets);
+  if (targetEntries.length > boundedLimit(limits, 'targetCount')) {
+    fail('TOO_MANY_TARGETS', 'targets metadata exceeds the entry limit');
+  }
+  for (const entryPath of targetEntries) validateTargetPath(entryPath, limits);
+}
+
+/**
+ * The rollback floors of a trusted state. For targets this is the version the trusted
+ * snapshot recorded (5.5.5), or that of the file itself if it is higher.
+ */
+export function trustedRoleVersions(trustedState) {
+  return {
+    timestamp: currentTrustedVersion(trustedState, 'timestamp'),
+    snapshot: currentTrustedVersion(trustedState, 'snapshot'),
+    targets: Math.max(
+      currentTrustedVersion(trustedState, 'targets'),
+      trustedSnapshotTargetVersion(trustedState),
+    ),
+  };
+}
+
+/**
  * Verify a self-contained offline update bundle.
  *
  * This performs cryptographic and monotonicity checks in memory. Atomic durable
@@ -732,9 +853,7 @@ export function verifyTopLevelMetadata({
   now = new Date(),
   limits = DEFAULT_LIMITS,
 }) {
-  if (!(now instanceof Date) || !Number.isFinite(now.getTime())) {
-    fail('INVALID_TIME', 'now must be a valid Date');
-  }
+  assertValidTime(now);
   if (!isPlainObject(trustedState) || !isPlainObject(inputBundle)) {
     fail('INVALID_INPUT', 'trusted state and bundle must be objects');
   }
@@ -753,26 +872,22 @@ export function verifyTopLevelMetadata({
   const rootUpdate = updateRootChain(trustedState.root, bundle.roots ?? [], now, limits);
   const trustedRoot = rootUpdate.root;
 
+  // TUF 5.3.11: a timestamp/snapshot key rotation discards the trusted timestamp AND
+  // snapshot; the targets rollback floor is the version that trusted snapshot recorded
+  // (5.5.5), so it goes with it. Keeping the old targets version here would let a
+  // compromised, fast-forwarded targets version block the recovery chain forever (#57,
+  // python-tuf test_updater_key_rotations).
   const metadataRollbackStateReset = rootUpdate.timestampKeysRotated || rootUpdate.snapshotKeysRotated;
-  const trustedTimestampVersion = metadataRollbackStateReset
-    ? 0
-    : currentTrustedVersion(trustedState, 'timestamp');
-  const trustedSnapshotVersion = metadataRollbackStateReset
-    ? 0
-    : currentTrustedVersion(trustedState, 'snapshot');
-  const trustedTargetsVersion = currentTrustedVersion(trustedState, 'targets');
+  const trustedVersions = trustedRoleVersions(trustedState);
+  if (metadataRollbackStateReset) Object.assign(trustedVersions, { timestamp: 0, snapshot: 0, targets: 0 });
 
-  assertMetadataLimit(bundle.timestamp, limits, 'timestamp', rawMetadata?.timestamp);
-  assertRoleMetadata(bundle.timestamp, 'timestamp', now, { checkExpiry: false });
-  verifyRoleSignatures(bundle.timestamp, trustedRoot.signed, 'timestamp', limits);
-
-  const timestampVersion = bundle.timestamp.signed.version;
-  if (timestampVersion < trustedTimestampVersion) {
-    fail('TIMESTAMP_ROLLBACK', 'timestamp version rolled back');
-  }
-  if (timestampVersion === trustedTimestampVersion && trustedTimestampVersion !== 0) {
+  const step = { root: trustedRoot, now, limits };
+  const { status, snapshotDescriptor } = verifyNewTimestamp({
+    ...step, metadata: bundle.timestamp, rawBytes: rawMetadata?.timestamp, trustedVersions,
+  });
+  if (status === 'no-update') {
     return {
-      status: 'no-update',
+      status,
       trustedState: {
         ...trustedState,
         root: trustedRoot,
@@ -780,62 +895,21 @@ export function verifyTopLevelMetadata({
       rootUpdated: trustedRoot.signed.version !== trustedState.root.signed.version,
     };
   }
-
-  assertNotExpired(bundle.timestamp.signed.expires, now, 'timestamp');
-
-  const timestampMeta = assertTimestampMetaMap(bundle.timestamp);
-  const snapshotDescriptor = timestampMeta['snapshot.json'];
-  if (snapshotDescriptor.version < trustedSnapshotVersion) {
-    fail('SNAPSHOT_ROLLBACK', 'timestamp points to an older snapshot version');
-  }
-
-  verifyMetadataDescriptor(bundle.snapshot, snapshotDescriptor, 'snapshot', limits, rawMetadata?.snapshot);
-  assertRoleMetadata(bundle.snapshot, 'snapshot', now, { checkExpiry: false });
-  verifyRoleSignatures(bundle.snapshot, trustedRoot.signed, 'snapshot', limits);
-  if (bundle.snapshot.signed.version !== snapshotDescriptor.version) {
-    fail('SNAPSHOT_VERSION', 'snapshot version does not match timestamp metadata');
-  }
-
-  assertNotExpired(bundle.snapshot.signed.expires, now, 'snapshot');
-
-  const snapshotMeta = assertMetaMap(bundle.snapshot, limits);
-  const targetsDescriptor = snapshotMeta['targets.json'];
-
-  // TUF 5.3.11: a timestamp/snapshot key rotation discards the trusted
-  // timestamp AND snapshot; the targets rollback floor is the version that
-  // trusted snapshot recorded (5.5.5), so it goes with it. Keeping the old
-  // targets version here would let a compromised, fast-forwarded targets
-  // version block the recovery chain forever (#57, python-tuf
-  // test_updater_key_rotations).
-  const oldTargetsVersion = metadataRollbackStateReset
-    ? 0
-    : Math.max(trustedTargetsVersion, trustedSnapshotTargetVersion(trustedState));
-  if (targetsDescriptor.version < oldTargetsVersion) {
-    fail('TARGETS_ROLLBACK', 'snapshot points to an older targets version');
-  }
-
-  verifyMetadataDescriptor(bundle.targets, targetsDescriptor, 'targets', limits, rawMetadata?.targets);
-  assertRoleMetadata(bundle.targets, 'targets', now, { checkExpiry: false });
-  verifyRoleSignatures(bundle.targets, trustedRoot.signed, 'targets', limits);
-  if (bundle.targets.signed.version !== targetsDescriptor.version) {
-    fail('TARGETS_VERSION', 'targets version does not match snapshot metadata');
-  }
-
-  assertNotExpired(bundle.targets.signed.expires, now, 'targets');
-
-  if (!isPlainObject(bundle.targets.signed.targets)) {
-    fail('INVALID_TARGETS', 'targets metadata must contain a targets object');
-  }
-  const targetEntries = Object.keys(bundle.targets.signed.targets);
-  if (targetEntries.length > boundedLimit(limits, 'targetCount')) {
-    fail('TOO_MANY_TARGETS', 'targets metadata exceeds the entry limit');
-  }
-  for (const entryPath of targetEntries) validateTargetPath(entryPath, limits);
+  const { snapshotMeta, targetsDescriptor } = verifyNewSnapshot({
+    ...step,
+    metadata: bundle.snapshot,
+    rawBytes: rawMetadata?.snapshot,
+    descriptor: snapshotDescriptor,
+    trustedTargetsVersion: trustedVersions.targets,
+  });
+  verifyNewTargets({
+    ...step, metadata: bundle.targets, rawBytes: rawMetadata?.targets, descriptor: targetsDescriptor,
+  });
 
   return {
     status: 'metadata-verified',
     trustedRoot,
-    timestampVersion,
+    timestampVersion: bundle.timestamp.signed.version,
     snapshotVersion: bundle.snapshot.signed.version,
     targetsVersion: bundle.targets.signed.version,
     snapshotMeta,

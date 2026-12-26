@@ -10,7 +10,8 @@
 //   unit          node --test tests/tuf/*.test.js on the copy
 //   differential  corpus -> Browser oracle, every decision vs. expected_browser
 //   python        the same corpus through python_tuf_oracle.py and
-//                 compare-results.mjs (needs --python <interpreter>)
+//                 compare-results.mjs, and whole refreshes through the Updater
+//                 (compare-refresh.mjs; needs --python <interpreter>)
 //
 // A mutant counts as killed only by a detector that ran to completion and
 // reported a decision or test failure. A crash (syntax error, generator or
@@ -50,16 +51,16 @@ export const MUTANTS = Object.freeze([
     id: 'role-binding-removed',
     description: 'verifyRoleSignatures counts any key in root.keys (role.keyids check removed)',
     file: `${SPIKE}/tuf-offline.js`,
-    find: '    if (!role.keyids.includes(signature.keyid)) continue;',
-    replace: '    // MUTANT: role.keyids check removed',
+    find: "    if (signature.sig === '' || !role.keyids.includes(signature.keyid)) continue;",
+    replace: "    if (signature.sig === '') continue; // MUTANT: role.keyids check removed",
     detectableBy: ['unit', 'differential', 'python'],
   },
   {
     id: 'role-binding-skipped-for-root',
     description: 'verifyRoleSignatures skips the role.keyids check for the root role only',
     file: `${SPIKE}/tuf-offline.js`,
-    find: '    if (!role.keyids.includes(signature.keyid)) continue;',
-    replace: "    if (roleName !== 'root' && !role.keyids.includes(signature.keyid)) continue;",
+    find: "    if (signature.sig === '' || !role.keyids.includes(signature.keyid)) continue;",
+    replace: "    if (signature.sig === '' || (roleName !== 'root' && !role.keyids.includes(signature.keyid))) continue; // MUTANT",
     detectableBy: ['unit', 'differential', 'python'],
   },
   {
@@ -78,7 +79,7 @@ export const MUTANTS = Object.freeze([
     id: 'snapshot-rollback-check-removed',
     description: 'a timestamp that points to an older snapshot than the trusted one is accepted',
     file: `${SPIKE}/tuf-offline.js`,
-    find: '  if (snapshotDescriptor.version < trustedSnapshotVersion) {',
+    find: '  if (snapshotDescriptor.version < trustedVersions.snapshot) {',
     replace: '  if (false) { // MUTANT: snapshot rollback floor removed',
     detectableBy: ['unit', 'differential', 'python'],
   },
@@ -86,7 +87,7 @@ export const MUTANTS = Object.freeze([
     id: 'targets-rollback-check-removed',
     description: 'a snapshot that points to an older targets version than the trusted one is accepted',
     file: `${SPIKE}/tuf-offline.js`,
-    find: '  if (targetsDescriptor.version < oldTargetsVersion) {',
+    find: '  if (targetsDescriptor.version < trustedTargetsVersion) {',
     replace: '  if (false) { // MUTANT: targets rollback floor removed',
     detectableBy: ['unit', 'differential', 'python'],
   },
@@ -94,9 +95,42 @@ export const MUTANTS = Object.freeze([
     id: 'timestamp-rollback-check-removed',
     description: 'a timestamp older than the trusted one is accepted',
     file: `${SPIKE}/tuf-offline.js`,
-    find: '  if (timestampVersion < trustedTimestampVersion) {',
+    find: '  if (metadata.signed.version < trustedVersions.timestamp) {',
     replace: '  if (false) { // MUTANT: timestamp rollback floor removed',
     detectableBy: ['unit', 'differential', 'python'],
+  },
+  // --- a signed root is published for good: refusing it locks the client out of all later ones
+  {
+    id: 'unsigned-placeholder-refused',
+    description: "an empty signature (tuf-on-ci: this signer has not signed yet) refuses the file",
+    file: `${SPIKE}/tuf-offline.js`,
+    find: "        || (signature.sig !== '' && !HEX_128.test(signature.sig))) {",
+    replace: '        || !HEX_128.test(signature.sig)) { // MUTANT',
+    detectableBy: ['unit', 'python'],
+  },
+  {
+    id: 'malformed-signature-tolerated',
+    description: 'a signature that is no Ed25519 signature does not refuse the file',
+    file: `${SPIKE}/tuf-offline.js`,
+    find: "        || (signature.sig !== '' && !HEX_128.test(signature.sig))) {",
+    replace: '        || false) { // MUTANT',
+    detectableBy: ['unit'],
+  },
+  {
+    id: 'unreachable-threshold-refuses-root',
+    description: 'a root is refused because one of its roles has a threshold above its key count',
+    file: `${SPIKE}/tuf-offline.js`,
+    find: '    assertPositiveInteger(role.threshold, `${roleName}.threshold`);',
+    replace: "    assertPositiveInteger(role.threshold, `${roleName}.threshold`); if (role.threshold > role.keyids.length) fail('INVALID_THRESHOLD', 'MUTANT');",
+    detectableBy: ['unit', 'python'],
+  },
+  {
+    id: 'invalid-clock-accepted',
+    description: 'compared with an invalid clock nothing is ever expired',
+    file: `${SPIKE}/tuf-offline.js`,
+    find: '  assertValidTime(fixedStartTime);',
+    replace: '  // MUTANT: the clock is not checked',
+    detectableBy: ['unit'],
   },
   {
     id: 'retained-version-binding-removed',
@@ -162,7 +196,8 @@ export const MUTANTS = Object.freeze([
     file: CLIENT,
     find: '  if ((stat.mode & 0o022) !== 0 && (stat.mode & STICKY_BIT) === 0) {',
     replace: '  if ((stat.mode & 0o022) !== 0) { // MUTANT: sticky exception removed',
-    detectableBy: ['unit'],
+    // The oracle of the whole refreshes works below the system's temporary directory.
+    detectableBy: ['unit', 'python'],
   },
   {
     id: 'client-ancestor-write-ignored',
@@ -233,41 +268,163 @@ export const MUTANTS = Object.freeze([
     id: 'client-marker-names-new-root',
     description: 'C5 reverted: a pending reset is re-tied to the new root',
     file: CLIENT,
-    find: '    return local.rollbackStateReset.resetPendingSinceRoot ?? local.parsed.root.signed.version;',
-    replace: '    return verified.trustedRoot.signed.version; // MUTANT',
+    find: '    if (timestampKeysRotated || snapshotKeysRotated) resetSince ??= nextVersion;',
+    replace: '    if (timestampKeysRotated || snapshotKeysRotated || resetSince !== null) resetSince = nextVersion; // MUTANT',
     detectableBy: ['unit'],
   },
   {
     id: 'client-marker-never-written',
-    description: 'a refresh under a reset does not write the reset marker',
+    description: 'a root that rotates keys goes down without the reset marker',
     file: CLIENT,
-    find: '  if (complete && rollbackReset) {',
-    replace: '  if (false) { // MUTANT: marker never written',
+    find: '    } else if (markerNames !== resetSince) {',
+    replace: '    } else if (false) { // MUTANT: marker never written',
     detectableBy: ['unit'],
   },
   {
     id: 'client-marker-never-removed',
     description: 'the reset marker stays after a complete refresh',
     file: CLIENT,
-    find: '    if (rollbackReset) {',
-    replace: '    if (false) { // MUTANT: marker never removed',
+    find: '    if (pendingSince !== null) await removeRollbackResetMarker(metadataDir, writes);',
+    replace: '    // MUTANT: marker never removed',
     detectableBy: ['unit'],
   },
   {
     id: 'client-marker-removed-before-targets',
     description: 'the reset marker comes off before targets.json is down',
     file: CLIENT,
-    find: "    writes.push(await atomicWriteFile(rolePath(metadataDir, 'targets'), bundle.targets));",
-    replace: "    if (rollbackReset) await removeRollbackResetMarker(metadataDir); writes.push(await atomicWriteFile(rolePath(metadataDir, 'targets'), bundle.targets)); // MUTANT",
+    find: "    await store('targets', targets);",
+    replace: "    if (pendingSince !== null) await removeRollbackResetMarker(metadataDir, writes); await store('targets', targets); // MUTANT",
     detectableBy: ['unit'],
   },
   {
     id: 'client-marker-removed-before-snapshot',
     description: 'the reset marker comes off before snapshot.json is down',
     file: CLIENT,
-    find: "    writes.push(await atomicWriteFile(rolePath(metadataDir, 'snapshot'), bundle.snapshot));",
-    replace: "    if (rollbackReset) await removeRollbackResetMarker(metadataDir); writes.push(await atomicWriteFile(rolePath(metadataDir, 'snapshot'), bundle.snapshot)); // MUTANT",
+    find: "    await store('snapshot', snapshot);",
+    replace: "    if (pendingSince !== null) await removeRollbackResetMarker(metadataDir, writes); await store('snapshot', snapshot); // MUTANT",
     detectableBy: ['unit'],
+  },
+  // --- stateful client: every verified root is stored at once (5.3.8) --------
+  {
+    id: 'client-root-waits-for-timestamp',
+    description: 'a verified root is stored only if the repository also has a timestamp',
+    file: CLIENT,
+    find: "    writes.push(await atomicWriteFile(rolePath(metadataDir, 'root'), bytes));",
+    replace: "    if (await fetchBytes(childUrl(metadataBase, 'timestamp.json'), { maxBytes: limitValue(limits, 'metadataBytes'), allowNotFound: true }) === null) fail('HTTP_STATUS', 'MUTANT'); writes.push(await atomicWriteFile(rolePath(metadataDir, 'root'), bytes));",
+    detectableBy: ['unit', 'python'],
+  },
+  {
+    id: 'client-root-waits-for-next-root',
+    description: 'a verified root is stored only if the one after it verifies too',
+    file: CLIENT,
+    find: "    writes.push(await atomicWriteFile(rolePath(metadataDir, 'root'), bytes));",
+    replace: "    const ahead = await fetchBytes(childUrl(metadataBase, `${nextVersion + 1}.root.json`), { maxBytes: limitValue(limits, 'metadataBytes'), allowNotFound: true }); if (ahead !== null) verifyNextRoot(candidate, parseTufMetadataBytes(ahead, limits, 'mutant'), limits); writes.push(await atomicWriteFile(rolePath(metadataDir, 'root'), bytes)); // MUTANT",
+    detectableBy: ['unit', 'python'],
+  },
+  {
+    id: 'client-root-stored-unverified',
+    description: 'the next root is stored before its signatures are checked',
+    file: CLIENT,
+    find: '    const { timestampKeysRotated, snapshotKeysRotated } = verifyNextRoot(root, candidate, limits);',
+    replace: "    await atomicWriteFile(rolePath(metadataDir, 'root'), bytes); const { timestampKeysRotated, snapshotKeysRotated } = verifyNextRoot(root, candidate, limits); // MUTANT",
+    detectableBy: ['unit', 'python'],
+  },
+  {
+    id: 'client-root-before-marker',
+    description: 'a root that rotates keys goes down before the reset marker',
+    file: CLIENT,
+    find: '    } else if (markerNames !== resetSince) {',
+    replace: "    } else if (markerNames !== resetSince) { await atomicWriteFile(rolePath(metadataDir, 'root'), bytes); // MUTANT",
+    detectableBy: ['unit'],
+  },
+  {
+    id: 'client-later-rotation-renames-reset',
+    description: 'a second rotation re-ties a pending reset to its own root',
+    file: CLIENT,
+    find: '    if (timestampKeysRotated || snapshotKeysRotated) resetSince ??= nextVersion;',
+    replace: '    if (timestampKeysRotated || snapshotKeysRotated) resetSince = nextVersion; // MUTANT',
+    detectableBy: ['unit'],
+  },
+  {
+    id: 'client-stale-marker-adopted',
+    description: 'a marker whose root never went down applies to another root of that version',
+    file: CLIENT,
+    find: '    if (resetSince === null) {',
+    replace: '    if (false) { // MUTANT',
+    detectableBy: ['unit'],
+  },
+  // --- stateful client: verify before the next request, store the chain together --
+  {
+    id: 'client-snapshot-requested-unverified',
+    description: 'the snapshot that an unverified timestamp names is requested',
+    file: CLIENT,
+    find: "  const timestamp = await fetchRole('timestamp');",
+    replace: "  const timestamp = await fetchRole('timestamp'); await fetchRole('snapshot', timestamp.metadata.signed.meta['snapshot.json'].version).catch(() => {}); // MUTANT",
+    detectableBy: ['unit'],
+  },
+  {
+    id: 'client-targets-requested-unverified',
+    description: 'the targets that an unverified snapshot names are requested',
+    file: CLIENT,
+    find: "    const snapshot = await fetchRole('snapshot', snapshotDescriptor.version);",
+    replace: "    const snapshot = await fetchRole('snapshot', snapshotDescriptor.version); await fetchRole('targets', snapshot.metadata.signed.meta['targets.json'].version).catch(() => {}); // MUTANT",
+    detectableBy: ['unit'],
+  },
+  {
+    id: 'client-timestamp-stored-alone',
+    description: 'a verified timestamp is stored before its snapshot is there (TUF 5.4.5, deliberately not done)',
+    file: CLIENT,
+    find: "    const snapshot = await fetchRole('snapshot', snapshotDescriptor.version);",
+    replace: "    if (!resumed) await store('timestamp', timestamp); const snapshot = await fetchRole('snapshot', snapshotDescriptor.version); // MUTANT",
+    detectableBy: ['unit'],
+  },
+  {
+    id: 'client-snapshot-floor-from-file-only',
+    description: 'the snapshot floor ignores what the trusted timestamp already names',
+    file: CLIENT,
+    find: "          timestamp?.signed.meta?.['snapshot.json']?.version ?? 0,",
+    replace: '          0, // MUTANT',
+    detectableBy: ['unit'],
+  },
+  {
+    id: 'client-leftover-marker-kept',
+    description: 'a complete refresh without a reset keeps the marker of one that never committed its root',
+    file: CLIENT,
+    find: '    if (pendingSince === null) {',
+    replace: '    if (pendingSince === null) { const removeRollbackResetMarker = async () => {}; // MUTANT',
+    detectableBy: ['unit'],
+  },
+  {
+    id: 'client-reset-without-marker-not-recorded',
+    description: 'files that no longer verify are replaced without a marker that says so',
+    file: CLIENT,
+    find: '    } else if (local.rollbackStateReset.resetPendingSinceRoot === null) {',
+    replace: '    } else if (false) { // MUTANT',
+    detectableBy: ['unit'],
+  },
+  {
+    id: 'client-refresh-ignores-stored-root',
+    description: 'the refresh goes on with the state from before the new root',
+    file: CLIENT,
+    find: '  const local = rootUpdate.rootBytes === null ? before : await loadTrustedState(metadataDir, limits);',
+    replace: '  const local = before; // MUTANT',
+    detectableBy: ['unit', 'python'],
+  },
+  {
+    id: 'client-root-readback-unchecked',
+    description: 'the read-back does not compare the root with the one just stored',
+    file: CLIENT,
+    find: '  const stored = { root: rootUpdate.rootBytes ?? undefined };',
+    replace: '  const stored = {}; // MUTANT',
+    detectableBy: ['unit'],
+  },
+  {
+    id: 'client-final-root-expiry-ignored',
+    description: 'an expired final root does not end the refresh',
+    file: `${SPIKE}/tuf-offline.js`,
+    find: "  assertNotExpired(root.signed.expires, now, 'root');",
+    replace: '  // MUTANT: expiry of the final root ignored',
+    detectableBy: ['unit', 'differential', 'python'],
   },
   {
     id: 'client-read-identity-ignored',
@@ -642,12 +799,35 @@ function differentialDetector(root, work, python) {
   } catch {
     return { ...out, crashed: 'compare-results', stderr: compared.stderr.slice(-2000) };
   }
+  const refresh = refreshComparison(root, work, python);
+  if (refresh.crashed) return { ...out, ...refresh };
   return {
     ...out,
     compare_exit: compared.status,
     compare_failures: report.summary.failures,
     keyid_mismatches: report.keyid_check?.mismatches?.length ?? null,
+    refresh_failures: refresh.failures,
   };
+}
+
+/** Whole refreshes, client against client (compare-refresh.mjs). */
+function refreshComparison(root, work, python) {
+  const [corpus, browser, reference, comparison] = ['corpus', 'browser', 'python', 'comparison']
+    .map((name) => join(work, `refresh-${name}.json`));
+  for (const [stage, command, script, ...args] of [
+    ['generate-refresh-corpus', process.execPath, 'generate-refresh-corpus.mjs', corpus],
+    ['browser-refresh-oracle', process.execPath, 'browser-refresh-oracle.mjs', corpus, browser],
+    ['python-tuf-refresh-oracle', python, 'python_tuf_refresh_oracle.py', corpus, reference],
+  ]) {
+    const result = run(command, [`${DIFF}/${script}`, ...args], root);
+    if (result.status !== 0) return { crashed: stage, stderr: result.stderr.slice(-2000) };
+  }
+  const compared = run(process.execPath, [`${DIFF}/compare-refresh.mjs`, corpus, browser, reference, comparison], root);
+  try {
+    return { failures: JSON.parse(readFileSync(comparison, 'utf8')).failures };
+  } catch {
+    return { crashed: 'compare-refresh', stderr: compared.stderr.slice(-2000) };
+  }
 }
 
 function evaluate(root, options, baseline, extraEnv = {}) {
@@ -679,8 +859,10 @@ function evaluate(root, options, baseline, extraEnv = {}) {
           compare_exit: diff.compare_exit,
           compare_failures: diff.compare_failures,
           keyid_mismatches: diff.keyid_mismatches,
+          refresh_failures: diff.refresh_failures,
         };
-        if (diff.compare_exit !== 0 && diff.compare_failures > 0) kills.push('python');
+        const decisions = diff.compare_exit !== 0 && diff.compare_failures > 0;
+        if (decisions || diff.refresh_failures.length > 0) kills.push('python');
       }
     }
     if (diff.crashed) detectors.crash = { stage: diff.crashed, stderr: diff.stderr };
