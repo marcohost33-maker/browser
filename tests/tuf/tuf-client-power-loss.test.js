@@ -12,8 +12,10 @@
 //   K6 once the refresh has returned, a power cut leaves exactly the new state.
 //
 // Model limits (THREAT-MODEL.md): no torn writes within one write call, no lying
-// device caches, only the metadata directory's own entries. This replaces the
-// LazyFS run that could not be executed in this environment (external code).
+// device caches, only the metadata directory's own entries. The data half of a
+// power cut is also MEASURED, on LazyFS (tuf-client-lazyfs.test.js, CI only); the
+// directory half (entries lost without a directory fsync) LazyFS cannot show, so
+// for it this model stays the evidence.
 import assert from 'node:assert/strict';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

@@ -485,6 +485,76 @@
       "covered_by": "security-ci runs it on Linux"
     },
     {
+      "file": "tests/tuf/tuf-client-io-error.test.js",
+      "test": "an I/O error at any refresh step is reported, publishes nothing after it and leaves old, new or refused state (scenario 1)",
+      "runs_when": "not on Windows: directory fsync and the injected error codes are POSIX",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-io-error.test.js",
+      "test": "an I/O error at any refresh step is reported, publishes nothing after it and leaves old, new or refused state (scenario 2)",
+      "runs_when": "not on Windows: directory fsync and the injected error codes are POSIX",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-io-error.test.js",
+      "test": "an I/O error at any refresh step is reported, publishes nothing after it and leaves old, new or refused state (scenario 3)",
+      "runs_when": "not on Windows: directory fsync and the injected error codes are POSIX",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-lazyfs.test.js",
+      "test": "LazyFS calibration: unsynced data is lost, synced data survives, renames and unlinks are never rolled back",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/tuf/tuf-client-lazyfs.test.js",
+      "test": "power loss on LazyFS before every refresh step leaves old, new or refused state; a returned refresh survives (K1-K6, scenario 1)",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/tuf/tuf-client-lazyfs.test.js",
+      "test": "power loss on LazyFS before every refresh step leaves old, new or refused state; a returned refresh survives (K1-K6, scenario 2)",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/tuf/tuf-client-lazyfs.test.js",
+      "test": "power loss on LazyFS before every refresh step leaves old, new or refused state; a returned refresh survives (K1-K6, scenario 3)",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/tuf/tuf-client-lazyfs.test.js",
+      "test": "negative control on LazyFS: file fsyncs acknowledged but not performed are caught after the first rename, and never before",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/tuf/tuf-client-lazyfs.test.js",
+      "test": "blind spot on LazyFS: directory fsyncs acknowledged but not performed go unseen (the ALICE model covers them)",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/tuf/tuf-client-lazyfs.test.js",
+      "test": "without LazyFS the same unperformed file fsyncs go unseen: the LazyFS detection comes from lost data, not from the harness",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
       "file": "tests/tuf/tuf-client-power-loss.test.js",
       "test": "every power-loss state of a refresh is old, new or refused, and a returned refresh is durable (scenario 1)",
       "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",

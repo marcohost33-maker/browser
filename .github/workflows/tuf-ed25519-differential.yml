@@ -22,9 +22,11 @@ permissions:
 
 jobs:
   differential:
-    runs-on: ubuntu-latest
-    # Nearly all of it is the mutation study: with 73 mutants the job took 20 min here
-    # on 2026-12-26.
+    # Pinned image, like every other job here (ubuntu-latest moves between releases).
+    runs-on: ubuntu-24.04
+    # Nearly all of it is the mutation study (78 mutants: seven with the crash
+    # matrices, two with the I/O error matrix). With 73 mutants the job took 20 min
+    # here on 2026-12-26, so the margin is kept wide.
     timeout-minutes: 40
 
     steps:
