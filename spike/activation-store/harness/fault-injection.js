@@ -65,6 +65,9 @@ export function createCrashingIo(io, { crashAt = Number.POSITIVE_INFINITY, crash
     join: io.join,
     resolve: io.resolve,
     dirname: io.dirname,
+    basename: io.basename,
+    // Absent in the model adapter, which has no ancestors to check.
+    realpath: typeof io.realpath === 'function' ? read(io.realpath) : undefined,
     lstat: read(io.lstat),
     readdir: read(io.readdir),
     readFile: read(io.readFile),
