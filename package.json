@@ -12,12 +12,13 @@
   "scripts": {
     "toolchain:check": "node scripts/check-toolchain.js",
     "lockfile:check": "node scripts/validate-lockfile.js",
-    "test": "node --test \"tests/**/*.test.js\"",
+    "test": "node scripts/run-tests.js",
     "csp:header": "node src/security/serialize-cli.js",
     "csp:json": "node src/security/serialize-cli.js --json",
     "csp:check": "node src/security/serialize-cli.js --check",
     "docs:governance": "node scripts/check-doc-governance.js",
     "docs:lint": "node scripts/markdownlint.js",
+    "ci:required": "node scripts/check-required-checks.js",
     "audit:ci": "node scripts/run-audit.js",
     "verify:local": "node scripts/verify-local.js"
   },

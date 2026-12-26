@@ -58,6 +58,9 @@ const HASH_RE = /^'sha(256|384|512)-[A-Za-z0-9+/\-_]+={0,2}'$/;
 // A scheme-source shorthand like https: http: data: blob: ws:
 const SCHEME_SOURCE_RE = /^[a-z][a-z0-9+.\-]*:$/i;
 
+// Connection-Allowlist: one inner list with the page's own origin and exact origins.
+const CONNECTION_ALLOWLIST_SHAPE = /^\(response-origin(?: "https?:\/\/[A-Za-z0-9.\-:[\]]+")*\)$/;
+
 // HSTS must not be downgraded. Floor = 1 year (common preload minimum).
 const HSTS_MAX_AGE_FLOOR = 31536000;
 
@@ -67,6 +70,7 @@ const HSTS_MAX_AGE_FLOOR = 31536000;
 const ALLOWED_ADDITIONAL_HEADERS = new Set([
   'strict-transport-security',
   'integrity-policy',
+  'connection-allowlist',
   'x-content-type-options',
   'referrer-policy',
   'permissions-policy',
@@ -365,6 +369,16 @@ function validateAdditionalHeaders(additional, approved) {
       if (!/blocked-destinations=\(\s*[a-z]/.test(value)) {
         errors.push(
           `Integrity-Policy must declare a non-empty blocked-destinations list, got ${JSON.stringify(value)}`,
+        );
+      }
+    } else if (lower === 'connection-allowlist') {
+      // Weaker layer of two, like Integrity-Policy above: header-values.js pins the
+      // exact value. Chromium ignores an EMPTY header (nothing is enforced), and the
+      // parameters `webrtc` and `redirects` can only loosen the blocking default.
+      if (!CONNECTION_ALLOWLIST_SHAPE.test(value)) {
+        errors.push(
+          'Connection-Allowlist must be (response-origin) plus exact quoted origins, without '
+            + `patterns or parameters, got ${JSON.stringify(value)}`,
         );
       }
     }

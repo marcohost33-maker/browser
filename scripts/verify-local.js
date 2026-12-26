@@ -63,6 +63,7 @@ if (failed.length) {
   process.stdout.write('Do not push until these pass.\n');
   process.exit(1);
 }
-process.stdout.write(`\nRESULT: OK — all required gates passed${warned.length ? `; ${warned.length} advisory warning(s)` : ''}.\n`);
+const skipped = results.filter((result) => result.status === 'SKIP');
+process.stdout.write(`\nRESULT: OK — all required gates passed${warned.length ? `; ${warned.length} advisory warning(s)` : ''}${skipped.length ? `; not run: ${skipped.map((result) => result.key).join(', ')}` : ''}.\n`);
 process.stdout.write('Safe to commit. CI still owns exact toolchain, SBOM, evidence and link checks.\n');
 process.exit(0);

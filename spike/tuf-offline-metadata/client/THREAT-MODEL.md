@@ -209,6 +209,23 @@ tests passed in CI on `ubuntu-latest` as an unprivileged user, run 42798074801):
 | Kill during the bootstrap (`initClient`) | 9 | no torn root; re-init completes an absent root, refuses a present one; first refresh verifies and sweeps temps |
 | Power loss (model), three scenarios | 18 + 32 + 32 operations, 10 + 16 + 17 distinct states | K1-K6 hold; one state after return each, the new one |
 
+### What a refused refresh keeps
+
+A refresh that ends with an error is no crash, but it leaves a state too. Every root it
+verified stays (TUF 5.3.8), and with it the revocation of older keys. A timestamp, snapshot
+or targets stays only if all three verified. TUF 5.4.5 and 5.5.7 store the first two at
+once; departing from that is deliberate, the reasons and the price are in
+`../conformance/README.md`. A mirror can therefore not undo
+a rotation by holding back the files that follow it. It can do something smaller: serve
+the new root and nothing else. After a rotation of the timestamp or snapshot key the
+client then has no usable chain until a mirror serves one, and the start without a network
+refuses. That is the denial of service any mirror can cause by not answering, moved to the
+next start; TUF accepts it.
+
+Compared with the `Updater` of python-tuf over several refreshes in a row:
+`../differential/README.md`, `tests/tuf/tuf-refresh-scenarios.test.js`. Checked with the
+official TUF suite: `../conformance/README.md`.
+
 ### Crash evidence for `download`
 
 A download continues after the refresh: it writes the verified target through its

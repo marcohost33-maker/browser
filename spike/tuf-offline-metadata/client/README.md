@@ -15,7 +15,8 @@ conformance work.
   file must parse as strict JSON and verify as a root of this POUF signed by a
   threshold of its own root keys (TUF 5.2; expiry is not checked there); anything
   else fails closed with the verifier's error code;
-- `refresh`: fetch and verify root/timestamp/snapshot/targets, then persist the exact
+- `refresh`: fetch, verify and store each newer root in turn (TUF 5.3.8), then fetch and
+  verify timestamp, snapshot and targets, each before the next is requested, and persist the exact
   verified metadata bytes; an unchanged timestamp version is `no-update`, but the
   retained timestamp/snapshot/targets are then re-verified as final metadata
   against the current root (signatures, hashes, versions, expiry), so a timestamp
@@ -54,8 +55,8 @@ would freeze the client on stale targets, the attack 5.4.4 exists to report.
 Evidence: unit tests `refreshClient rejects an expired timestamp served again at
 the trusted version` and `refreshClient does not keep using expired retained
 targets on an unchanged timestamp` (`tests/tuf/tuf-client-cli.test.js`). The
-python-tuf differential compares the core verifier only, so this client-level
-path is **not yet** in the differential corpus.
+comparison of whole refreshes with python-tuf (`../differential/README.md`) does not
+hold this case **yet**: its scenarios share one point in time, and this one needs two.
 
 ## Persistence model
 
@@ -77,8 +78,18 @@ package activation. Those remain ADR-009 blockers.
 Two consequences of that are handled explicitly, so that a crash between two role
 files cannot wedge or weaken the client:
 
-- **Rotation reset survives a crash (TUF 5.3.11).** A refresh persists `root.json`
-  first (5.3.8). If it dies before the new timestamp is written, old-key
+- **A verified root is never lost (TUF 5.3.8).** Every newer root is stored as soon as
+  it is verified, before anything signed by it is requested. A refresh that fails
+  afterwards, for example because the timestamp is missing, the next root is forged or
+  the last one has expired, keeps the root it reached, and with it the revocation of the
+  old keys. The refresh then goes on from the state on disk, the same state a crash at
+  that point would leave. Until 2026-12-26 the root was stored only together with a
+  verified chain, so a failed refresh gave revoked keys back their trust; the comparison
+  with the `Updater` of python-tuf showed it (`../differential/README.md`). The price is
+  the one the specification names: after a rotation of the timestamp or snapshot key the
+  old files are gone, so `verifyTrustedStateOffline()` refuses until a refresh succeeds.
+- **Rotation reset survives a crash (TUF 5.3.11).** If a refresh ends between the new
+  `root.json` and the new timestamp, old-key
   `timestamp.json`/`snapshot.json` remain next to the new root. On every load, the
   retained timestamp and snapshot are therefore verified against the loaded root
   (role, spec version, signature threshold; not expiry). If either does not verify,
@@ -90,9 +101,9 @@ files cannot wedge or weaken the client:
 - **A durable reset marker carries the reset past the timestamp write (#59
   review).** With only the timestamp keys rotated, the old snapshot still verifies
   under the unchanged snapshot keys, so the signature check above cannot see the
-  reset once the new timestamp is on disk. A refresh under a reset therefore writes
-  `rollback-reset.json` (`{"root_version": N}`) before `root.json` and removes it
-  only after `targets.json`. While it names a root at or below the loaded one, every
+  reset once the new timestamp is on disk. The same holds if a key was only added.
+  A refresh therefore writes `rollback-reset.json` (`{"root_version": N}`) before the
+  `root.json` that changes those keys and removes it only after `targets.json`. While it names a root at or below the loaded one, every
   load clears the timestamp/snapshot floors. A marker naming a newer root comes from
   a crash before that `root.json`; it is ignored, and the next refresh detects the
   rotation again.

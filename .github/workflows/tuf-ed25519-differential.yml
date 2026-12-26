@@ -23,10 +23,9 @@ permissions:
 jobs:
   differential:
     runs-on: ubuntu-latest
-    # 51 mutants incl. seven with the crash matrices: 11.6 min measured locally
-    # (2026-11-16, 43 mutants took 6.4 min on 2026-11-10); hosted runners are
-    # slower, so the margin is kept wide.
-    timeout-minutes: 30
+    # Nearly all of it is the mutation study: with 73 mutants the job took 20 min here
+    # on 2026-12-26.
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -94,6 +93,22 @@ jobs:
             artifacts/tuf-differential/python-tuf-results.json \
             artifacts/tuf-differential/comparison.json
 
+      - name: Compare whole refreshes with the Updater of python-tuf
+        run: |
+          node spike/tuf-offline-metadata/differential/generate-refresh-corpus.mjs \
+            artifacts/tuf-differential/refresh-corpus.json
+          node spike/tuf-offline-metadata/differential/browser-refresh-oracle.mjs \
+            artifacts/tuf-differential/refresh-corpus.json \
+            artifacts/tuf-differential/refresh-browser.json
+          python spike/tuf-offline-metadata/differential/python_tuf_refresh_oracle.py \
+            artifacts/tuf-differential/refresh-corpus.json \
+            artifacts/tuf-differential/refresh-python-tuf.json
+          node spike/tuf-offline-metadata/differential/compare-refresh.mjs \
+            artifacts/tuf-differential/refresh-corpus.json \
+            artifacts/tuf-differential/refresh-browser.json \
+            artifacts/tuf-differential/refresh-python-tuf.json \
+            artifacts/tuf-differential/refresh-comparison.json
+
       - name: Run mutation study
         run: |
           node spike/tuf-offline-metadata/differential/mutation-study.mjs \
@@ -109,3 +124,69 @@ jobs:
           path: artifacts/tuf-differential
           if-no-files-found: error
           retention-days: 14
+
+  # The official suite of the TUF project against the stateful client, in the profile of
+  # this project (spike/tuf-offline-metadata/conformance/README.md).
+  conformance:
+    runs-on: ubuntu-latest
+    # The suite takes 16 s on the runner.
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+
+      # The commit is written out, like that of every action. A test keeps it equal to the
+      # one in expected-results.json.
+      - name: Checkout the TUF conformance suite
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          repository: theupdateframework/tuf-conformance
+          ref: aaf31821bdf5f2e42f82c995275ebd31240bcf51
+          path: tuf-conformance
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 22.23.1
+          check-latest: false
+          # No cache in a job that runs third-party code: it could leave something in it
+          # that another job uses later.
+          package-manager-cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.14"
+          check-latest: false
+
+      - name: Install the hash-pinned dependencies of the suite
+        run: |
+          python -m pip install --disable-pip-version-check \
+            --only-binary=:all: \
+            --require-hashes \
+            -r spike/tuf-offline-metadata/conformance/requirements.txt
+
+      # Some tests move the clock of the client. From the signed Ubuntu archive.
+      - name: Install faketime
+        run: sudo apt-get install --yes --no-install-recommends faketime
+
+      - name: Check that the plugin refuses unexpected results
+        working-directory: tuf-conformance
+        env:
+          PYTHONPATH: ${{ github.workspace }}/spike/tuf-offline-metadata/conformance:${{ github.workspace }}/tuf-conformance
+        run: |
+          python -m pytest -q -p no:cacheprovider \
+            --rootdir "$GITHUB_WORKSPACE/spike/tuf-offline-metadata/conformance" \
+            "$GITHUB_WORKSPACE/spike/tuf-offline-metadata/conformance/test_browser_profile.py"
+
+      - name: Run the TUF conformance suite
+        working-directory: tuf-conformance
+        env:
+          PYTHONPATH: ${{ github.workspace }}/spike/tuf-offline-metadata/conformance:${{ github.workspace }}/tuf-conformance
+        run: |
+          python -m pytest -q -rx -p no:cacheprovider -p browser_profile tuf_conformance \
+            --entrypoint "$(command -v node) $GITHUB_WORKSPACE/spike/tuf-offline-metadata/client/tuf-client-cli.mjs"

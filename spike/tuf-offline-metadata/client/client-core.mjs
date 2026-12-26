@@ -22,7 +22,13 @@ import {
   sha256,
   TufSpikeError,
   validateTargetPath,
+  trustedRoleVersions,
   verifyBootstrapRoot,
+  verifyFinalRoot,
+  verifyNewSnapshot,
+  verifyNewTargets,
+  verifyNewTimestamp,
+  verifyNextRoot,
   verifyRetainedMetadataDescriptor,
   verifyRetainedRoleMetadata,
   verifyTargetBytes,
@@ -250,9 +256,9 @@ function rolePath(metadataDir, role) {
  * against the trusted root. TUF 1.0.35 section 5.3.11: "If the timestamp and / or
  * snapshot keys have been rotated, then delete the trusted timestamp and snapshot
  * metadata files." The core applies that reset when the rotation happens inside
- * one refresh; but root.json is persisted first (5.3.8), so a crash before the
- * new timestamp is written leaves old-key files next to the new root. Checking
- * them against the loaded root on every load makes the reset survive that crash
+ * one refresh; but root.json is persisted first (5.3.8), so a crash or a failed
+ * refresh before the new timestamp is written leaves old-key files next to the new
+ * root. Checking them against the loaded root on every load makes the reset survive
  * without a multi-file transaction: files signed by rotated-out keys are treated
  * as deleted (both of them, as 5.3.11 requires), exactly as if the refresh had
  * completed. Other failures (unreadable/invalid JSON) still fail closed.
@@ -276,9 +282,9 @@ function retainedRollbackFloorValid(metadata, root, role, limits) {
  * rotation whose old signatures still meet the new threshold, while the core
  * decides "rotated" by key set (sameRoleKeys).
  *
- * The marker is written atomically BEFORE root.json whenever a refresh persists
- * under a reset, and removed only after timestamp, snapshot AND targets are all
- * in place. While present it resets timestamp and snapshot (and with them the
+ * The marker is written atomically BEFORE the root.json that rotates the keys
+ * (updateStoredRoot), and removed only after timestamp, snapshot AND targets are
+ * all in place. While present it resets timestamp and snapshot (and with them the
  * targets floor) on every load. A marker naming a NEWER root than the one on disk
  * is from a crash before root.json and is ignored: that refresh never committed,
  * the old files are still the floors of the old root, and the next refresh
@@ -310,18 +316,26 @@ async function readRollbackResetMarker(metadataDir, boundary, probes = {}) {
   return { rootVersion: parsed.root_version };
 }
 
-async function removeRollbackResetMarker(metadataDir) {
+function writeRollbackResetMarker(metadataDir, rootVersion) {
+  return atomicWriteFile(
+    rolePath(metadataDir, ROLLBACK_RESET_MARKER),
+    Buffer.from(`${JSON.stringify({ root_version: rootVersion })}\n`, 'utf8'),
+  );
+}
+
+/** Adds what it did to `writes`; a marker that is not there is no write. */
+async function removeRollbackResetMarker(metadataDir, writes) {
   try {
     await unlink(rolePath(metadataDir, ROLLBACK_RESET_MARKER));
   } catch (error) {
-    if (error?.code === 'ENOENT') return null;
+    if (error?.code === 'ENOENT') return;
     throw error;
   }
-  return {
+  writes.push({
     path: resolve(metadataDir),
     removed: `${ROLLBACK_RESET_MARKER}.json`,
     directorySynced: await syncDirectory(metadataDir),
-  };
+  });
 }
 
 /**
@@ -733,7 +747,12 @@ export async function loadTrustedState(requestedDir, limits = DEFAULT_LIMITS, pr
       root,
       versions: {
         timestamp: timestamp?.signed.version ?? 0,
-        snapshot: snapshot?.signed.version ?? 0,
+        // 5.4.3.2 compares with the version in the trusted timestamp. It is ahead of
+        // snapshot.json if a refresh ended between the two files.
+        snapshot: Math.max(
+          snapshot?.signed.version ?? 0,
+          timestamp?.signed.meta?.['snapshot.json']?.version ?? 0,
+        ),
         targets: retainedTargets?.signed.version ?? 0,
       },
       snapshotMeta: snapshot?.signed.meta ?? {},
@@ -844,42 +863,59 @@ export async function fetchBounded(
   }
 }
 
-function rootVersionFromRaw(bytes, limits) {
-  return parseTufMetadataBytes(bytes, limits, 'root-candidate').signed.version;
-}
-
-async function fetchRootChain({
-  metadataBase,
-  startingVersion,
-  limits,
-  fetchBytes,
-}) {
-  const roots = [];
-  let nextVersion = startingVersion + 1;
+/**
+ * Update the trusted root (TUF 5.3) and store every new version as soon as it is
+ * verified (5.3.8), before anything signed by it is requested.
+ *
+ * Waiting until the whole chain verified lost the root whenever a later step failed: a
+ * missing timestamp, a forged next root, an expired one. The client then went on
+ * trusting the keys which that root had revoked, and accepted a chain signed with them
+ * from the next mirror (measured against the Updater of python-tuf, 2026-12-26).
+ *
+ * If a root changes the timestamp or snapshot keys, the reset marker goes down before
+ * it (see readRollbackResetMarker). A reset that was already pending keeps the root it
+ * is pending since: naming the new one would make a crash in between look like a refresh
+ * that never committed, and the fast-forwarded floors would return (C5). Without a
+ * reset a leftover marker comes off first, so that it cannot apply to a later root.
+ *
+ * Returns the writes and the bytes of the last root, or null if there was no newer one.
+ */
+async function updateStoredRoot({ local, metadataBase, limits, fetchBytes }) {
+  const { metadataDir } = local;
+  const writes = [];
+  let root = local.parsed.root;
+  let rootBytes = null;
+  let resetSince = pendingResetSince(local);
+  let markerNames = local.rollbackStateReset?.resetPendingSinceRoot ?? null;
   const rootUpdateLimit = limitValue(limits, 'rootUpdates');
-  for (let count = 0; count < rootUpdateLimit; count += 1, nextVersion += 1) {
+  for (let count = 0; count < rootUpdateLimit; count += 1) {
+    const nextVersion = root.signed.version + 1;
     const bytes = await fetchBytes(
       childUrl(metadataBase, `${nextVersion}.root.json`),
       { maxBytes: limitValue(limits, 'metadataBytes'), allowNotFound: true },
     );
-    if (bytes === null) return roots;
+    if (bytes === null) break;
 
-    const observedVersion = rootVersionFromRaw(bytes, limits);
-    if (observedVersion !== nextVersion) {
+    const candidate = parseTufMetadataBytes(bytes, limits, 'root-candidate');
+    if (candidate.signed.version !== nextVersion) {
       fail('ROOT_FILENAME_VERSION', 'root metadata version does not match requested filename', {
         expected: nextVersion,
-        actual: observedVersion,
+        actual: candidate.signed.version,
       });
     }
-    roots.push(bytes);
+    const { timestampKeysRotated, snapshotKeysRotated } = verifyNextRoot(root, candidate, limits);
+    if (timestampKeysRotated || snapshotKeysRotated) resetSince ??= nextVersion;
+    if (resetSince === null) {
+      await removeRollbackResetMarker(metadataDir, writes);
+    } else if (markerNames !== resetSince) {
+      writes.push(await writeRollbackResetMarker(metadataDir, resetSince));
+      markerNames = resetSince;
+    }
+    writes.push(await atomicWriteFile(rolePath(metadataDir, 'root'), bytes));
+    root = candidate;
+    rootBytes = bytes;
   }
-  return roots;
-}
-
-function consistentSnapshotFromRoots(trustedRoot, roots, limits) {
-  if (roots.length === 0) return trustedRoot.signed.consistent_snapshot === true;
-  const last = parseTufMetadataBytes(roots.at(-1), limits, 'root-candidate-final');
-  return last.signed.consistent_snapshot === true;
+  return { writes, rootBytes };
 }
 
 function metadataFilename(role, version, consistentSnapshot) {
@@ -888,73 +924,13 @@ function metadataFilename(role, version, consistentSnapshot) {
 }
 
 /**
- * `rollbackResetSinceRoot`: this refresh verified with the timestamp/snapshot
- * floors cleared (null: it did not). Then the reset marker goes down before
- * root.json and comes off only after the last role file (see
- * readRollbackResetMarker). A complete write without a reset also clears a stale
- * marker first, so a marker from a refresh that never committed its root cannot
- * apply to a later, unrelated root.
+ * The root since which a reset of the timestamp/snapshot floors is pending in the loaded
+ * state, or null. Without a marker it is the root on disk, under which the files no
+ * longer verify.
  */
-async function persistVerifiedMetadata(
-  metadataDir,
-  verified,
-  bundle,
-  { rollbackResetSinceRoot = null } = {},
-) {
-  const writes = [];
-  const complete = verified.status === 'metadata-verified';
-  const rollbackReset = rollbackResetSinceRoot !== null;
-
-  if (complete && rollbackReset) {
-    writes.push(await atomicWriteFile(
-      rolePath(metadataDir, ROLLBACK_RESET_MARKER),
-      Buffer.from(`${JSON.stringify({ root_version: rollbackResetSinceRoot })}\n`, 'utf8'),
-    ));
-  } else if (complete) {
-    const removed = await removeRollbackResetMarker(metadataDir);
-    if (removed !== null) writes.push(removed);
-  }
-
-  if (bundle.roots.length > 0) {
-    writes.push(await atomicWriteFile(rolePath(metadataDir, 'root'), bundle.roots.at(-1)));
-  }
-
-  if (complete) {
-    // Each role replacement is atomic. Cross-role transactionality is intentionally
-    // not claimed yet; ordering preserves the normal TUF progression.
-    writes.push(await atomicWriteFile(rolePath(metadataDir, 'timestamp'), bundle.timestamp));
-    writes.push(await atomicWriteFile(rolePath(metadataDir, 'snapshot'), bundle.snapshot));
-    writes.push(await atomicWriteFile(rolePath(metadataDir, 'targets'), bundle.targets));
-    if (rollbackReset) {
-      const removed = await removeRollbackResetMarker(metadataDir);
-      if (removed !== null) writes.push(removed);
-    }
-  }
-
-  return writes;
-}
-
-/**
- * The root version a reset marker written by this refresh must name, or null
- * when the refresh is not under a reset.
- *
- * A reset already in force on the LOADED state is pending since the root on disk
- * (or since the earlier root its marker names). It must keep applying even if
- * this refresh dies before its own root.json lands, so the marker keeps that
- * older version. Naming the new root instead would make the marker look like an
- * uncommitted refresh after such a crash; it would be ignored and the
- * fast-forwarded floors would return (C5). Only a reset that THIS refresh found
- * in its new root chain is tied to the new root: before that root.json is down
- * the rotation has not committed, and the next refresh detects it again.
- */
-function rollbackResetSinceRoot(verified, local) {
-  if (local.rollbackStateReset !== null) {
-    return local.rollbackStateReset.resetPendingSinceRoot ?? local.parsed.root.signed.version;
-  }
-  if (verified.metadataRollbackStateReset === true) {
-    return verified.trustedRoot.signed.version;
-  }
-  return null;
+function pendingResetSince(local) {
+  if (local.rollbackStateReset === null) return null;
+  return local.rollbackStateReset.resetPendingSinceRoot ?? local.parsed.root.signed.version;
 }
 
 /**
@@ -972,14 +948,13 @@ function rollbackResetSinceRoot(verified, local) {
  * timestamp rollback floor cleared, so no signature, hash, version or expiry
  * check is skipped; the snapshot/targets rollback floors stay in force.
  */
-function assertRetainedMetadataFinal({ verified, local, now, limits }) {
-  if (local.raw.timestamp === null || local.raw.snapshot === null || local.raw.targets === null) {
+function assertRetainedMetadataFinal({ local, now, limits }) {
+  if (local.raw.snapshot === null || local.raw.targets === null) {
     fail('INCOMPLETE_LOCAL_STATE', 'no-update requires retained timestamp, snapshot and targets');
   }
   verifyTopLevelMetadataBytes({
     trustedState: {
       ...local.trustedState,
-      root: verified.trustedState.root,
       versions: { ...local.trustedState.versions, timestamp: 0 },
     },
     bundle: {
@@ -1068,102 +1043,40 @@ const INTERRUPTED_PERSISTENCE_CODES = Object.freeze(new Set([
   'TARGETS_VERSION',
 ]));
 
-async function fetchSnapshotAndTargets({
-  metadataBase,
-  snapshotVersion,
-  consistentSnapshot,
-  limits,
-  fetchBytes,
-}) {
-  const snapshot = await fetchBytes(
-    childUrl(metadataBase, metadataFilename('snapshot', snapshotVersion, consistentSnapshot)),
-    { maxBytes: limitValue(limits, 'metadataBytes') },
-  );
-
-  const parsedSnapshot = parseTufMetadataBytes(snapshot, limits, 'remote-snapshot');
-  const targetsDescriptor = parsedSnapshot.signed.meta?.['targets.json'];
-  if (!targetsDescriptor || !Number.isSafeInteger(targetsDescriptor.version)) {
-    fail('INVALID_SNAPSHOT_META', 'snapshot does not provide targets version');
-  }
-
-  const targets = await fetchBytes(
-    childUrl(metadataBase, metadataFilename(
-      'targets',
-      targetsDescriptor.version,
-      consistentSnapshot,
-    )),
-    { maxBytes: limitValue(limits, 'metadataBytes') },
-  );
-  return { snapshot, targets };
-}
-
 /**
- * Equal timestamp version (5.4.3.1): the new timestamp is discarded and the
- * TRUSTED one stays in use. If the retained snapshot/targets are not the files it
- * pins (persistence was interrupted after timestamp.json), complete the update
- * from that trusted timestamp (5.5/5.6) instead of failing until the repository
- * happens to publish a newer timestamp. The trusted timestamp is re-verified in
- * full by the generic core (only its own equal-version floor is lifted); the
- * snapshot/targets rollback floors stay in force.
+ * Equal timestamp version (5.4.3.1): the new timestamp is discarded and the TRUSTED one
+ * stays in use. True if the retained snapshot and targets are the files it pins and are
+ * still valid. False if a refresh ended between two files and the rest has to be fetched.
+ * Everything else, for example expiry, is refused: the pinned bytes would be the same.
  */
-async function finishNoUpdate({
-  verified,
-  local,
-  metadataDir,
-  metadataBase,
-  consistentSnapshot,
-  now,
-  limits,
-  fetchBytes,
-}) {
+function retainedChainComplete({ local, now, limits }) {
   try {
-    assertRetainedMetadataFinal({ verified, local, now, limits });
-    return null;
+    assertRetainedMetadataFinal({ local, now, limits });
+    return true;
   } catch (error) {
-    if (!INTERRUPTED_PERSISTENCE_CODES.has(error?.code) || local.parsed.timestamp === null) {
-      throw error;
-    }
+    if (!INTERRUPTED_PERSISTENCE_CODES.has(error?.code)) throw error;
     try {
-      verifyRetainedRoleMetadata(
-        local.parsed.timestamp,
-        verified.trustedState.root,
-        'timestamp',
-        limits,
-        { now },
-      );
+      verifyRetainedRoleMetadata(local.parsed.timestamp, local.parsed.root, 'timestamp', limits, { now });
     } catch {
       throw error;
     }
+    return false;
   }
-
-  const snapshotDescriptor = local.parsed.timestamp.signed.meta?.['snapshot.json'];
-  if (!snapshotDescriptor || !Number.isSafeInteger(snapshotDescriptor.version)) {
-    fail('INVALID_TIMESTAMP_META', 'trusted timestamp does not provide snapshot version');
-  }
-  const { snapshot, targets } = await fetchSnapshotAndTargets({
-    metadataBase,
-    snapshotVersion: snapshotDescriptor.version,
-    consistentSnapshot,
-    limits,
-    fetchBytes,
-  });
-  const bundle = { roots: [], timestamp: local.raw.timestamp, snapshot, targets };
-  const resumed = verifyTopLevelMetadataBytes({
-    trustedState: {
-      ...local.trustedState,
-      root: verified.trustedState.root,
-      versions: { ...local.trustedState.versions, timestamp: 0 },
-    },
-    bundle,
-    now,
-    limits,
-  });
-  const writes = await persistVerifiedMetadata(metadataDir, resumed, bundle, {
-    rollbackResetSinceRoot: rollbackResetSinceRoot(resumed, local),
-  });
-  return { verified: resumed, writes, bundle };
 }
 
+/**
+ * One refresh (TUF 5.3 to 5.6). Each file is verified before the next one is requested,
+ * so nothing unverified decides what is fetched.
+ *
+ * What a refresh that fails leaves behind:
+ * - every root it verified (5.3.8, updateStoredRoot);
+ * - no timestamp, snapshot or targets, unless all three verified. This departs from
+ *   5.4.5 and 5.5.7, which store each at once, and it is deliberate. Otherwise a mirror
+ *   that shows a newer timestamp and withholds its snapshot would take away the chain the
+ *   client has: the files on disk would no longer belong together, and a start without a
+ *   network (verifyTrustedStateOffline) would refuse. The price: such a timestamp is
+ *   forgotten, so an older chain that has not expired is still accepted later.
+ */
 export async function refreshClient({
   metadataDir: requestedDir,
   metadataUrl,
@@ -1171,94 +1084,83 @@ export async function refreshClient({
   limits = DEFAULT_LIMITS,
   fetchImpl = globalThis.fetch,
 }) {
-  const local = await loadTrustedState(requestedDir, limits);
+  const before = await loadTrustedState(requestedDir, limits);
   // Every write below goes to the directory the boundary check approved.
-  const { metadataDir } = local;
+  const { metadataDir } = before;
   const staleTempsRemoved = await sweepStaleTempFiles(metadataDir);
   const metadataBase = baseUrl(metadataUrl, 'metadata URL');
   const fetchBytes = (url, options) => fetchBounded(url, { ...options, fetchImpl });
 
-  const roots = await fetchRootChain({
-    metadataBase,
-    startingVersion: local.parsed.root.signed.version,
-    limits,
-    fetchBytes,
-  });
+  const rootUpdate = await updateStoredRoot({ local: before, metadataBase, limits, fetchBytes });
+  // After a new root: exactly the state that a crash at this point would leave.
+  const local = rootUpdate.rootBytes === null ? before : await loadTrustedState(metadataDir, limits);
+  const { root } = local.parsed;
+  verifyFinalRoot(root, now);
 
-  const timestamp = await fetchBytes(childUrl(metadataBase, 'timestamp.json'), {
-    maxBytes: limitValue(limits, 'metadataBytes'),
-  });
-  const parsedTimestamp = parseTufMetadataBytes(timestamp, limits, 'remote-timestamp');
-  const snapshotDescriptor = parsedTimestamp.signed.meta?.['snapshot.json'];
-  if (!snapshotDescriptor || !Number.isSafeInteger(snapshotDescriptor.version)) {
-    fail('INVALID_TIMESTAMP_META', 'timestamp does not provide snapshot version');
+  const consistentSnapshot = root.signed.consistent_snapshot === true;
+  const trustedVersions = trustedRoleVersions(local.trustedState);
+  const { writes } = rootUpdate;
+  const stored = { root: rootUpdate.rootBytes ?? undefined };
+  const fetchRole = async (role, version) => {
+    const rawBytes = await fetchBytes(
+      childUrl(metadataBase, metadataFilename(role, version, consistentSnapshot)),
+      { maxBytes: limitValue(limits, 'metadataBytes') },
+    );
+    return { root, metadata: parseTufMetadataBytes(rawBytes, limits, `remote-${role}`), rawBytes, now, limits };
+  };
+  // Each replacement is atomic. A transaction across the files is not claimed; the order
+  // timestamp, snapshot, targets is the one a later refresh can resume from.
+  const store = async (role, { rawBytes }) => {
+    writes.push(await atomicWriteFile(rolePath(metadataDir, role), rawBytes));
+    stored[role] = rawBytes;
+  };
+
+  const timestamp = await fetchRole('timestamp');
+  let { status, snapshotDescriptor } = verifyNewTimestamp({ ...timestamp, trustedVersions });
+  let resumed = false;
+  if (status === 'no-update' && !retainedChainComplete({ local, now, limits })) {
+    status = 'metadata-verified';
+    resumed = true;
+    snapshotDescriptor = local.parsed.timestamp.signed.meta['snapshot.json'];
   }
 
-  const consistentSnapshot = consistentSnapshotFromRoots(local.parsed.root, roots, limits);
-  const finish = (verified) => finishNoUpdate({
-    verified,
-    local,
-    metadataDir,
-    metadataBase,
-    consistentSnapshot,
-    now,
-    limits,
-    fetchBytes,
-  });
+  if (status === 'metadata-verified') {
+    const snapshot = await fetchRole('snapshot', snapshotDescriptor.version);
+    const { targetsDescriptor } = verifyNewSnapshot({
+      ...snapshot, descriptor: snapshotDescriptor, trustedTargetsVersion: trustedVersions.targets,
+    });
+    const targets = await fetchRole('targets', targetsDescriptor.version);
+    verifyNewTargets({ ...targets, descriptor: targetsDescriptor });
 
-  // With no root transition, an equal timestamp is a complete no-update signal
-  // after its signature/rollback checks. Use the existing local snapshot/targets
-  // as inert bundle members so we do not make unnecessary repository requests.
-  // A lower timestamp still reaches the verifier and fails rollback closed.
-  if (roots.length === 0
-      && local.raw.snapshot !== null
-      && local.raw.targets !== null
-      && parsedTimestamp.signed.version <= local.trustedState.versions.timestamp) {
-    const bundle = {
-      roots,
-      timestamp,
-      snapshot: local.raw.snapshot,
-      targets: local.raw.targets,
-    };
-    const verified = verifyTopLevelMetadataBytes({
-      trustedState: local.trustedState,
-      bundle,
-      now,
-      limits,
-    });
-    const writes = await persistVerifiedMetadata(metadataDir, verified, bundle, {
-      rollbackResetSinceRoot: rollbackResetSinceRoot(verified, local),
-    });
-    return completeRefresh({
-      verified, writes, finish, consistentSnapshot, bundle, metadataDir, now, limits,
-      staleTempsRemoved,
-    });
+    const pendingSince = pendingResetSince(local);
+    if (pendingSince === null) {
+      // A leftover of a refresh that never committed its root (#59 review).
+      await removeRollbackResetMarker(metadataDir, writes);
+    } else if (local.rollbackStateReset.resetPendingSinceRoot === null) {
+      // Files that no longer verify under the root on disk, but no marker that says so.
+      writes.push(await writeRollbackResetMarker(metadataDir, pendingSince));
+    }
+    if (!resumed) await store('timestamp', timestamp);
+    await store('snapshot', snapshot);
+    await store('targets', targets);
+
+    // The reset is over once the whole new chain is down.
+    if (pendingSince !== null) await removeRollbackResetMarker(metadataDir, writes);
   }
-  const { snapshot, targets } = await fetchSnapshotAndTargets({
-    metadataBase,
-    snapshotVersion: snapshotDescriptor.version,
+
+  const { state, readBack } = await loadVerifiedChain(metadataDir, now, limits);
+  assertReadBackIs(readBack, stored);
+  return {
+    status,
+    ...(resumed && { resumedFromTrustedTimestamp: true }),
+    trustedState: state.trustedState,
+    rootUpdated: rootUpdate.rootBytes !== null,
+    metadataRollbackStateReset: local.rollbackStateReset !== null,
+    writes,
     consistentSnapshot,
-    limits,
-    fetchBytes,
-  });
-
-  const bundle = { roots, timestamp, snapshot, targets };
-  const verified = verifyTopLevelMetadataBytes({
-    trustedState: local.trustedState,
-    bundle,
-    now,
-    limits,
-  });
-
-  // Root progress is already persisted (5.3.8) before the retained
-  // snapshot/targets are checked against that root in finishNoUpdate().
-  const writes = await persistVerifiedMetadata(metadataDir, verified, bundle, {
-    rollbackResetSinceRoot: rollbackResetSinceRoot(verified, local),
-  });
-  return completeRefresh({
-    verified, writes, finish, consistentSnapshot, bundle, metadataDir, now, limits,
+    readBack,
     staleTempsRemoved,
-  });
+  };
 }
 
 /**
@@ -1336,42 +1238,13 @@ export async function verifyTrustedStateOffline(metadataDir, {
 }
 
 /** The refresh must have left the bytes it verified, not merely valid ones. */
-function assertReadBackIs(readBack, bundle) {
-  const expected = {
-    root: bundle.roots.at(-1),
-    timestamp: bundle.timestamp,
-    snapshot: bundle.snapshot,
-    targets: bundle.targets,
-  };
+function assertReadBackIs(readBack, { root, timestamp, snapshot, targets }) {
+  const expected = { root, timestamp, snapshot, targets };
   for (const [role, bytes] of Object.entries(expected)) {
     if (bytes !== undefined && readBack.sha256[role] !== sha256(bytes)) {
       fail('PERSISTED_STATE_UNVERIFIED', `${role}.json on disk is not the verified file`, { role });
     }
   }
-}
-
-async function completeRefresh({
-  verified, writes, finish, consistentSnapshot, bundle, metadataDir, now, limits,
-  staleTempsRemoved = [],
-}) {
-  const resumed = verified.status === 'no-update' ? await finish(verified) : null;
-  const { readBack } = await loadVerifiedChain(metadataDir, now, limits);
-  if (resumed !== null) {
-    assertReadBackIs(readBack, resumed.bundle);
-  } else if (verified.status === 'metadata-verified') {
-    assertReadBackIs(readBack, bundle);
-  }
-  if (resumed === null) {
-    return { ...verified, writes, consistentSnapshot, readBack, staleTempsRemoved };
-  }
-  return {
-    ...resumed.verified,
-    resumedFromTrustedTimestamp: true,
-    writes: [...writes, ...resumed.writes],
-    consistentSnapshot,
-    readBack,
-    staleTempsRemoved,
-  };
 }
 
 function targetFetchPath(targetPath, descriptor, consistentSnapshot, limits) {

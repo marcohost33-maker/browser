@@ -173,8 +173,8 @@ over honestly from the source review.
 - **Patch-SLA confidence is uneven — mark it.** The CEF patch SLA is only qualitative
   ("tracks Chromium"), with **no** primary-sourced number; do not carry it as a hard
   SLA. The Electron "~1–2 weeks after Chromium stable" figure is a secondary snippet,
-  **not** verbatim in the fetched Electron Timelines page; treat it as plausible, not
-  a guarantee. Do **not** invent a number. Proposed measurable metric for this ADR:
+  **not** verbatim in the fetched Electron Timelines page; it is replaced by the
+  measurement of 2026-12-26 (next section). Do **not** invent a number. Proposed measurable metric for this ADR:
   **"median days from Chromium security release to a released bundle reaching the
   user"** — for Electron this is the project's own CI/release latency (measurable and
   steerable); for WebView2 it is Microsoft's rollout (only observable). `[metric =
@@ -198,11 +198,55 @@ Primary sources (from the Quella 2026-07-16 deliverable):
 - Servo/Ladybird: <https://en.wikipedia.org/wiki/Ladybird_(web_browser)> ·
   <https://www.phoronix.com/news/Servo-January-2026>
 
+## Engine patch responsibility (proposal 2026-12-26)
+
+Evidence: [`2026-12-26_engine-patch-latency.md`](../research/2026-12-26_engine-patch-latency.md).
+This is a proposal. It selects no runtime, and the limits marked **owner** are open.
+
+| Step | Electron | CEF | System WebView |
+|---|---|---|---|
+| Fix the engine | Chromium | Chromium | OS vendor |
+| Build a release with the fix | Electron project, median 3.2 days, longest 8.4 (Electron 45) | CEF project, or this project; no deadline, not measured | OS vendor |
+| Notice that it exists | this project, `engine-patch-latency`, weekly | this project | — |
+| Test, sign and publish it | this project, **not measured, nothing is released** | this project | — |
+| Install it | updater of this project (ADR-009, open) | the same | the OS |
+
+Rules that need no number:
+
+1. The newest stable major is pinned. When a new one appears, the old one is left, also
+   while Electron still supports it.
+2. A release with a newer Chromium is taken without a waiting period. The harness of this
+   ADR has to pass first; a failure is a finding with an owner, not a reason to wait
+   silently.
+3. A release without a newer Chromium is checked for picked security fixes.
+4. If the evidence cannot be collected, the state is unknown, not current.
+
+Numbers for the **owner**: the longest time from Chrome serving a fix to a published
+release, the same for a flaw that is already exploited, and who does it during absence.
+
+Reasons to leave Electron, each one enough to reopen this ADR:
+
+- its newest major has no Chromium version that Chrome still serves;
+- the measured delay exceeds the limit of the owner in two consecutive majors;
+- a control of the security gates above cannot be had, or is lost, and Electron offers no
+  other way;
+- Electron shortens its support so that rule 1 cannot be kept.
+
+CEF is taken instead only if it does better in a measurement, not because Electron does
+badly: the same harness passes on every supported platform with the sandbox on, the delay
+is measured over at least one Extended branch, and the work for building or checking the
+binaries, updater and packaging is known. A slower or unmeasured CEF is no way out.
+
+If the product is placed on the EU market in the course of a commercial activity, the
+Cyber Resilience Act may apply. Browsers are among its important products, and exploited
+flaws have had to be reported since 2026-09-11, first within 24 hours (*reported*, not
+checked in the regulation). Whether that is the case is a legal question for the owner.
+
 ## Deliverables
 
 - [ ] reproducible spike repositories or directories
 - [ ] exact versions and OS builds
 - [ ] raw benchmark output
 - [ ] negative security results
-- [ ] engine patch/update responsibility matrix
+- [ ] engine patch/update responsibility matrix (proposed above; the limits are open)
 - [ ] explicit rejected alternatives and migration trigger

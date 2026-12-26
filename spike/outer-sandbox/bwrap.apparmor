@@ -1,0 +1,13 @@
+# Ubuntu 23.10 and later let only programs with an AppArmor profile use the user namespace
+# they create. This is the same profile Ubuntu ships for Chrome, for bubblewrap.
+#
+# Ubuntu does not ship it on purpose: with it, every local account can use bwrap to get
+# such a namespace. That is fine on a CI machine that lives for one job. The profile
+# Ubuntu does offer (bwrap-userns-restrict) takes the capabilities from every program in
+# the box, and with them the browser's own sandbox.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile outer-sandbox-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
