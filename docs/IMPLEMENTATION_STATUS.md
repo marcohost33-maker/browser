@@ -80,7 +80,11 @@ capability approval, secure updates, safe extraction or runtime isolation.
   a list of allowed skips, because `node --test` exits 0 for an empty file, an early
   exit or a file name it does not match;
 - required-check contract (`.github/required-checks.json`): each name `main` requires is
-  reported by exactly one job that always runs and can fail;
+  reported by exactly one job that always runs and can fail; every job has a time limit
+  and every pipe `pipefail`;
+- `actionlint` next to `zizmor` in the required workflow audit;
+- weekly advisory check whether the pinned Electron is behind its engine
+  (`engine-patch-latency`);
 - protected-main and independent-review foundation gates completed for the prior
   static-security promotion.
 
@@ -96,6 +100,8 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - dependency-free Node.js verifier for a self-contained TUF v1.0.35 offline bundle;
 - top-level root, timestamp, snapshot and targets threshold verification;
 - old/new root dual-threshold rotation and correct timestamp/snapshot fast-forward reset;
+- every verified root is stored at once (TUF 5.3.8), so a refresh that fails later cannot
+  give revoked keys back their trust (2026-12-26; before that it could);
 - targets rollback floor kept across root changes, but reset together with
   timestamp/snapshot on their key rotation (TUF 5.3.11, fast-forward recovery;
   #57 supersedes the earlier #33 preservation invariant); the reset also survives a
@@ -149,20 +155,22 @@ capability approval, secure updates, safe extraction or runtime isolation.
   version (5.3.5) join the timestamp case, each against a common trusted state and
   with an accept control; 24 corpus cases, 22 conformance, 0 disagreements. A
   rejection must now carry the exception class the case is about, after the first
-  run agreed on "reject" for an API-misuse error of the oracle script. Fast-forward
-  recovery (5.3.11) is not covered differentially;
+  run agreed on "reject" for an API-misuse error of the oracle script;
+- whole refreshes in a row against the `Updater` of python-tuf 7.0.1 (2026-12-26): 16
+  scenarios, 39 refreshes, among them fast-forward recovery (5.3.11) and what a client
+  keeps when a refresh fails; two documented differences;
+- the official TUF conformance suite in the project profile (2026-12-26): 82 of 128 tests
+  apply, 70 pass, 12 differ for a documented reason;
 - bounded fresh re-read after a concurrent change (BR64-02, at most three full
   attempts, boundary rules re-run each time, insecure state never retried) and an
   offline start check `verifyTrustedStateOffline()`;
-- 168 deterministic TUF tests (verifier, strict JSON, client, differential gates,
+- 182 deterministic TUF tests (whole refreshes, verifier, strict JSON, client, differential gates,
   trust boundary, read-once, re-read, stale temps, process kills, power loss,
   download kills, target cache; one end-to-end foreign-owner case needs the
   superuser and is skipped unprivileged) plus four ADR-governance tests, all
-  locally green (2026-12-25, Linux, as superuser, on the merge of this line with
-  `main` at `54d364d`); 51 source-bound mutants in `differential/mutation-study.mjs`, all killed with
-  every detector (unit, Browser differential, python-tuf 7.0.1); three more since
-  2026-12-02 for the directory rule: 54/54 killed with every detector in the
-  workflow run at `de2f764` (PR #68).
+  locally green (2026-12-26, Linux, as superuser); 73 source-bound mutants in
+  `differential/mutation-study.mjs`, all killed with every detector (unit, Browser
+  differential, python-tuf 7.0.1).
 
 ### Activation-store spike (ADR-007a section 6)
 

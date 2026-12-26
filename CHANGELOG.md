@@ -39,6 +39,17 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
   (go.mod plus Toolchain) und lehnt Downloads ab, die es nicht auffuehrt.
 - `npm run ci:required` verlangt fuer jeden Job eine Zeitgrenze und fuer jede Pipe
   `pipefail`.
+- Vergleich ganzer TUF-Refreshes mit dem `Updater` von python-tuf 7.0.1
+  (`spike/tuf-offline-metadata/differential/compare-refresh.mjs`, im Workflow
+  `tuf-ed25519-differential`): 16 Szenarien, 39 Refreshes hintereinander, nach jedem
+  Entscheidung, Grund und gespeicherte Versionen; schliesst die Luecke bei der
+  Fast-Forward-Recovery (5.3.11). Zwei Abweichungen sind begruendet: werden nur die
+  Snapshot-Schluessel gewechselt, erholt sich python-tuf nicht, dieser Client schon.
+- Offizielle Konformitaets-Suite des TUF-Projekts gegen den stateful Client
+  (`spike/tuf-offline-metadata/conformance/`, Job `conformance`), auf einen Commit
+  gepinnt und im Profil des Projekts (Ed25519): 82 von 128 Tests passen dazu, 70 bestehen,
+  12 weichen begruendet ab. Jede Abweichung ist auf die Zeile genau festgehalten; besteht
+  so ein Test unerwartet oder scheitert er woanders, ist der Lauf rot.
 - Mutationsurteil (`scripts/lib/mutation-verdict.js`): getoetet ist ein Mutant nur, wenn
   der genannte Test an einer Behauptung scheitert und vorher gruen war. Der
   Activation-Store hat fuenf Mutanten mehr, die eine Sperre verschieben statt entfernen,
@@ -131,6 +142,22 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Security
 
+- TUF-Client-Spike, Speicherung des Root (2026-12-26): Der Client pruefte einen neuen Root
+  richtig, speicherte ihn aber erst mit der ganzen Kette. Scheiterte danach ein Schritt
+  (kein Timestamp, gefaelschter naechster Root, abgelaufener Root), ging er verloren, und
+  eine mit den widerrufenen Schluesseln signierte Kette wurde beim naechsten Versuch wieder
+  angenommen. Jetzt wird jeder Root sofort nach seiner Pruefung gespeichert, wie es
+  TUF 5.3.8 verlangt; der Reset-Marker geht ihm voraus, wenn er die Timestamp- oder
+  Snapshot-Schluessel aendert. Folge: nach einem solchen Wechsel lehnt der Start ohne Netz
+  ab, bis ein Refresh gelingt. Gefunden durch den Vergleich mit python-tuf,
+  `pr_nr/NR/verified-root-lost-when-the-refresh-fails.md`.
+- TUF-Client-Spike, Befunde der offiziellen Suite (2026-12-26): Der Client lehnte gueltig
+  signierte Roots ab, wenn eine Signatur leer war (Platzhalter von `tuf-on-ci`, auch in der
+  oeffentlichen Sigstore-Root 12 und 13) oder eine Rolle eine hoehere Schwelle als Schluessel
+  hatte. An einem solchen Root waere er nie mehr vorbeigekommen, auch nicht an der Korrektur.
+  Beides wird jetzt angenommen; eine leere Signatur zaehlt nicht, fuer eine nicht
+  erfuellbare Rolle wird weiter nichts angenommen. Ausserdem prueft der Refresh jede Datei,
+  bevor er die naechste anfordert. Zusammen 19 neue Mutanten.
 - Activation-Store, Kontogrenze des Store-Orts (2026-12-02; offener Punkt aus
   `todo/` vom 2026-11-03). Bisher lehnte der Store nur einen weltbeschreibbaren
   oder fremden Root ab. Ein gruppenbeschreibbarer Root und ein Elternverzeichnis,
