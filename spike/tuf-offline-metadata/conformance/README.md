@@ -72,6 +72,7 @@ python -m pytest -q -rx -p browser_profile tuf_conformance \
   --entrypoint "$(command -v node) $repo/spike/tuf-offline-metadata/client/tuf-client-cli.mjs"
 ```
 
-`-k test_keys.py` runs a part. To move to a newer suite, change the commit, take over the
-versions of its `pyproject.toml` with their hashes, and judge every new or changed test:
-the plugin stops if the number of tests is not the expected one.
+`-k test_keys.py` runs a part. To move to a newer suite, change the commit in
+`expected-results.json` and in the workflow, take over the versions of its `pyproject.toml`
+with their hashes, and judge every new or changed test: the plugin stops if the number of
+tests is not the expected one.

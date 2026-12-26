@@ -129,7 +129,7 @@ jobs:
   # this project (spike/tuf-offline-metadata/conformance/README.md).
   conformance:
     runs-on: ubuntu-latest
-    # The suite takes 80 s locally.
+    # The suite takes 16 s on the runner.
     timeout-minutes: 15
 
     steps:
@@ -138,18 +138,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read the pinned commit of the suite
-        id: suite
-        run: |
-          commit="$(jq -er .suite.commit spike/tuf-offline-metadata/conformance/expected-results.json)"
-          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-
+      # The commit is written out, like that of every action. A test keeps it equal to the
+      # one in expected-results.json.
       - name: Checkout the TUF conformance suite
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           repository: theupdateframework/tuf-conformance
-          ref: ${{ steps.suite.outputs.commit }}
+          ref: aaf31821bdf5f2e42f82c995275ebd31240bcf51
           path: tuf-conformance
           persist-credentials: false
 
@@ -158,6 +153,9 @@ jobs:
         with:
           node-version: 22.23.1
           check-latest: false
+          # No cache in a job that runs third-party code: it could leave something in it
+          # that another job uses later.
+          package-manager-cache: false
 
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
