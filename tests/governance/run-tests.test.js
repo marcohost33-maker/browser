@@ -10,7 +10,9 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { compareExact } from '../../scripts/lib/evidence-set.js';
-import { evaluateRun, isReferenceRun, LEDGER_SCHEMA, main, plannedFiles, readLedger, runSuite } from '../../scripts/run-tests.js';
+import {
+  evaluateRun, isReferenceRun, LEDGER_SCHEMA, LOOPBACK_SCHEMA, main, plannedFiles, readLedger, readLoopbackFiles, runSuite,
+} from '../../scripts/run-tests.js';
 
 const directories = [];
 after(() => {
@@ -21,8 +23,10 @@ const HEAD = "import test from 'node:test';\n";
 const GOOD = `${HEAD}test('good', () => {});\n`;
 const entry = (fields) => ({ file: 'tests/a.test.js', test: 'x', runs_when: 'w', ci: 'skipped', covered_by: 'c', ...fields });
 
+const loopbackList = (...files) => JSON.stringify({ schema: LOOPBACK_SCHEMA, files: files.map((file) => ({ file, why: 'w' })) });
+
 /** A git repository with these files; a value of null means: tracked, then deleted. */
-function repository(files, skips = []) {
+function repository(files, skips = [], loopback = []) {
   const root = mkdtempSync(path.join(tmpdir(), 'browser-run-tests-'));
   directories.push(root);
   const git = (...args) => assert.equal(spawnSync('git', args, { cwd: root }).status, 0, args.join(' '));
@@ -30,6 +34,7 @@ function repository(files, skips = []) {
   writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
   writeFileSync(path.join(root, '.gitignore'), 'tests/ignored.test.js\n');
   writeFileSync(path.join(root, 'tests/expected-skips.json'), JSON.stringify({ schema: LEDGER_SCHEMA, skips }));
+  writeFileSync(path.join(root, 'tests/loopback-tests.json'), loopbackList(...loopback));
   for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, 'tests', name), text ?? '');
   git('init', '--quiet');
   git('add', '.');
@@ -37,8 +42,8 @@ function repository(files, skips = []) {
   return root;
 }
 
-async function codes(files, { skips, ci = false } = {}) {
-  const result = await runSuite({ root: repository(files, skips), scopes: ['tests'], ci, stdio: 'ignore' });
+async function codes(files, { skips, loopback, ci = false } = {}) {
+  const result = await runSuite({ root: repository(files, skips, loopback), scopes: ['tests'], ci, stdio: 'ignore' });
   assert.equal(result.complete, result.problems.length === 0);
   return { result, codes: [...new Set(result.problems.map((problem) => problem.code))].sort() };
 }
@@ -112,6 +117,85 @@ test('a scoped run plans only its scope and leaves other ledger entries alone', 
   assert.deepEqual(plannedFiles(root, ['tests/a.test.js']), ['tests/a.test.js']);
   const result = await runSuite({ root, scopes: ['tests/a.test.js'], stdio: 'ignore' });
   assert.deepEqual(result.problems, []);
+  // An entry for a file that is gone would otherwise stay for good.
+  const stale = repository({ 'a.test.js': GOOD }, [entry({ file: 'tests/gone.test.js' })], ['tests/gone.test.js']);
+  assert.deepEqual((await runSuite({ root: stale, scopes: ['tests/a.test.js'], stdio: 'ignore' })).problems.map(({ code }) => code),
+    ['SKIP_LISTED_BUT_UNKNOWN', 'LOOPBACK_LISTED_BUT_UNKNOWN']);
+});
+
+// Each file uses the network in one way and passes, because it swallows the failure as
+// the test of a network client does. The attempts stay on this machine even without the
+// guard: port 4 of the loopback interface, also as the DNS server. Nothing listens there,
+// and fetch does not refuse it by itself, as it does with port 9.
+const SWALLOW = "const quiet = async (run) => { try { await run(); } catch {} };\n";
+const attempt = (code, imports = '') => `${HEAD}${imports}${SWALLOW}test('t', () => quiet(async () => { ${code} }));\n`;
+const CALL = "const call = `require('node:net').connect(4, '127.0.0.1').on('error', () => {})`;\n";
+const NETWORK_USES = {
+  fetch: [attempt("await fetch('http://127.0.0.1:4/');"), 'connect 127.0.0.1'],
+  http: [attempt("http.get('http://localhost:4/').on('error', () => {});", "import http from 'node:http';\n"), 'connect localhost'],
+  tls: [attempt("tls.connect(4, '127.0.0.1').on('error', () => {});", "import tls from 'node:tls';\n"), 'connect 127.0.0.1'],
+  http2: [attempt("http2.connect('https://127.0.0.1:4').on('error', () => {});", "import http2 from 'node:http2';\n"), 'connect 127.0.0.1'],
+  websocket: [attempt("await new Promise((done) => { new WebSocket('ws://127.0.0.1:4').onerror = done; });"), 'connect 127.0.0.1'],
+  'default-host': [attempt("connect(4).on('error', () => {});", "import { connect } from 'node:net';\n"), 'connect localhost'],
+  path: [attempt("connect('no-such-socket').on('error', () => {});", "import { connect } from 'node:net';\n"), 'connect (local)'],
+  'socket-host': [attempt("new Socket().on('error', () => {}).connect(4, '127.0.0.1');", "import { Socket } from 'node:net';\n"), 'connect 127.0.0.1'],
+  'socket-path': [attempt("new Socket().on('error', () => {}).connect('no-such-socket');", "import { Socket } from 'node:net';\n"), 'connect (local)'],
+  listen: [attempt("createServer().listen(0, '127.0.0.1').unref();", "import { createServer } from 'node:net';\n"), 'listen (local)'],
+  'udp-send': [attempt("createSocket('udp4').unref().send('x', 4, '127.0.0.1');", "import { createSocket } from 'node:dgram';\n"), 'udp send 127.0.0.1'],
+  'udp-connect': [attempt("createSocket('udp4').unref().connect(4);", "import { createSocket } from 'node:dgram';\n"), 'udp connect localhost'],
+  'udp-bind': [attempt("createSocket('udp4').unref().bind(0, '127.0.0.1');", "import { createSocket } from 'node:dgram';\n"), 'udp bind (local)'],
+  lookup: [attempt("lookup('localhost', () => {});", "import { lookup } from 'node:dns';\n"), 'dns lookup localhost'],
+  'lookup-promise': [attempt("await lookup('localhost');", "import { lookup } from 'node:dns/promises';\n"), 'dns lookup localhost'],
+  'resolver-callback': [
+    attempt("const own = new Resolver({ timeout: 1, tries: 1 }); own.setServers(['127.0.0.1:4']); own.resolve('localhost', () => {});", "import { Resolver } from 'node:dns';\n"),
+    'dns resolve localhost from a DNS server',
+  ],
+  resolver: [
+    attempt("const own = new Resolver({ timeout: 1, tries: 1 }); own.setServers(['127.0.0.1:4']); await own.resolve4('localhost');", "import { Resolver } from 'node:dns/promises';\n"),
+    'dns resolve4 localhost from a DNS server',
+  ],
+  child: [
+    attempt("execFileSync(process.execPath, ['-e', call], { stdio: 'ignore' });", `import { execFileSync } from 'node:child_process';\n${CALL}`),
+    'connect 127.0.0.1',
+  ],
+  worker: [
+    attempt("await new Promise((done) => { new Worker(call, { eval: true }).on('error', done).on('exit', done); });", `import { Worker } from 'node:worker_threads';\n${CALL}`),
+    'connect 127.0.0.1',
+  ],
+};
+test('a test that uses the network fails the run, however it does so and even if it swallows the refusal', async () => {
+  const files = Object.fromEntries(Object.entries(NETWORK_USES).map(([name, [text]]) => [`${name}.test.js`, text]));
+  const { result } = await codes({ ...files, 'good.test.js': GOOD });
+  assert.deepEqual(result.totals, { files: 20, tests: 20, passed: 20, skipped: 0 }, 'precondition: every test passes');
+  assert.deepEqual(result.problems.map(({ code, message }) => `${code} ${message}`).sort(),
+    Object.entries(NETWORK_USES).map(([name, [, use]]) => `NETWORK_REFUSED tests/${name}.test.js: ${use}`).sort());
+});
+
+test('a listed file reaches the loopback interface and nothing else, and must need it', async () => {
+  const server = attempt(`
+    const own = createServer((request, response) => response.end('ok'));
+    await new Promise((done) => { own.listen(0, '127.0.0.1', done); });
+    const { port } = own.address();
+    for (const host of ['127.0.0.1', 'localhost']) results.push(await (await fetch('http://' + host + ':' + port)).text());
+    own.close();`, "import { createServer } from 'node:http';\nconst results = [];\nimport assert from 'node:assert/strict';\ntest.after(() => assert.deepEqual(results, ['ok', 'ok']));\n");
+  const loopback = ['tests/a.test.js'];
+  assert.deepEqual((await codes({ 'a.test.js': server }, { loopback })).codes, []);
+  assert.deepEqual((await codes({ 'a.test.js': GOOD }, { loopback })).codes, ['LOOPBACK_LISTED_BUT_UNUSED']);
+  const skipping = { 'a.test.js': `${HEAD}test('x', { skip: true }, () => {});\n` };
+  assert.deepEqual((await codes(skipping, { loopback, skips: [entry()] })).codes, []);
+
+  // Without the guard 0.0.0.0 is this machine as well, and nobody can own a name in .invalid.
+  const outside = attempt(`await quiet(() => connect(4, '0.0.0.0').on('error', () => {}));
+    await quiet(() => fetch('http://guard.invalid/'));
+    await quiet(() => lookup('guard.invalid'));
+    const own = new Resolver({ timeout: 1, tries: 1 });
+    own.setServers(['127.0.0.1:4']);
+    await quiet(() => own.reverse('127.0.0.1'));
+    await lookup('192.0.2.2');`, "import { connect } from 'node:net';\nimport { lookup, Resolver } from 'node:dns/promises';\n");
+  const { result } = await codes({ 'a.test.js': `${outside}${server.replace(HEAD, '').replace(SWALLOW, '')}` }, { loopback });
+  assert.deepEqual(result.problems.map(({ message }) => message), [
+    'connect 0.0.0.0', 'connect guard.invalid', 'dns lookup guard.invalid', 'dns reverse 127.0.0.1 from a DNS server',
+  ].map((use) => `tests/a.test.js: ${use}`));
 });
 
 test('the evaluation refuses missing, foreign and repeated evidence', () => {
@@ -122,8 +206,9 @@ test('the evaluation refuses missing, foreign and repeated evidence', () => {
     { type: 'test:summary', file, counts, success: true },
   ];
   const total = (tests, success = true) => ({ type: 'test:summary', file: null, counts: { tests }, success });
-  const judge = (planned, events, exitCode = 0) => [...new Set(
-    evaluateRun({ planned, events, skips: [], exitCode, ci: true }).problems.map((problem) => problem.code),
+  const loaded = ['a', 'b'].map((file) => ({ file, event: 'loaded' }));
+  const judge = (planned, events, exitCode = 0, network = loaded) => [...new Set(
+    evaluateRun({ planned, events, skips: [], loopback: [], network, exitCode, ci: true }).problems.map((problem) => problem.code),
   )].sort();
   assert.deepEqual(judge(['a'], [...run('a'), total(1)]), []);
   assert.deepEqual(judge(['a', 'b'], [...run('a'), total(1)]), ['FILE_NOT_RUN']);
@@ -137,6 +222,8 @@ test('the evaluation refuses missing, foreign and repeated evidence', () => {
   assert.deepEqual(judge(['a'], [...run('a'), { ...run('a')[1], file: null }, total(1)]), ['EVENT_WITHOUT_FILE']);
   const empty = { type: 'test:summary', file: 'a', counts: { tests: 0, passed: 0, skipped: 0 }, success: true };
   assert.deepEqual(judge(['a'], [empty, total(0)]), ['FILE_EMPTY']);
+  assert.deepEqual(judge(['a'], [...run('a'), total(1)], 0, [loaded[1]]), ['NETWORK_NOT_GUARDED']);
+  assert.deepEqual(judge(['a'], [...run('a'), total(1)], 0, [...loaded, { file: null, event: 'refused', api: 'connect', host: 'x' }]), ['NETWORK_REFUSED']);
 });
 
 test('compareExact accepts exactly the plan and nothing that merely has its length', () => {
@@ -162,8 +249,17 @@ test('the ledger is strict, and the committed one is valid', () => {
   ]) {
     assert.throws(() => readLedger(text), undefined, text);
   }
-  const committed = fileURLToPath(new URL('../expected-skips.json', import.meta.url));
-  assert.ok(readLedger(readFileSync(committed, 'utf8')).length > 0);
+  const committed = (name) => readFileSync(fileURLToPath(new URL(`../${name}`, import.meta.url)), 'utf8');
+  assert.ok(readLedger(committed('expected-skips.json')).length > 0);
+
+  assert.deepEqual(readLoopbackFiles(loopbackList('a', 'b')), ['a', 'b']);
+  for (const text of [
+    '{}', '[]', JSON.stringify({ schema: 'other', files: [] }), loopbackList('a', 'a'), loopbackList(' '),
+    JSON.stringify({ schema: LOOPBACK_SCHEMA, files: ['a'] }), JSON.stringify({ schema: LOOPBACK_SCHEMA, files: [{ file: 'a' }] }),
+  ]) {
+    assert.throws(() => readLoopbackFiles(text), undefined, text);
+  }
+  assert.ok(readLoopbackFiles(committed('loopback-tests.json')).length > 0);
 });
 
 test('the command writes its evidence, and separates incomplete from wrong usage', async () => {

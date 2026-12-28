@@ -9,6 +9,8 @@
 // version only: the Updater also stores a timestamp or snapshot whose successor was
 // refused, this client does not, on purpose (see refreshClient in client-core.mjs).
 //
+// A step with `now` runs at that time, all others at the one time of the corpus.
+//
 // `control`: every scenario with a refusal names one that differs only in the reason for
 // it and is accepted in the same place.
 import { writeFileSync } from 'node:fs';
@@ -17,6 +19,10 @@ import { pathToFileURL } from 'node:url';
 import { buildChain, encode, KEYS, NOW, PAST, rawMetadata, resign, rootMetadata } from './corpus-metadata.mjs';
 
 const FAST_FORWARD = 1000;
+// One day after NOW, the second before it, and the day after it.
+const SOON = '2026-09-28T19:45:00Z';
+const JUST_BEFORE = '2026-09-28T19:44:59Z';
+const LATER = '2026-09-29T19:45:00Z';
 
 /** The files a repository serves: newer roots and one chain, or no chain at all. */
 function repository(roots, chain) {
@@ -32,7 +38,7 @@ function repository(roots, chain) {
 const accept = (root, timestamp, snapshot, targets) => ({ decision: 'accept', versions: { root, timestamp, snapshot, targets } });
 const refuse = (root, browserCode, pythonError) => ({ decision: 'reject', versions: { root }, browser_code: browserCode, python_error: pythonError });
 
-const chain = (timestampVersion, snapshotVersion, targetsVersion, signers = {}) => buildChain({ timestampVersion, snapshotVersion, targetsVersion, ...signers });
+const chain = (timestampVersion, snapshotVersion, targetsVersion, changes = {}) => buildChain({ timestampVersion, snapshotVersion, targetsVersion, ...changes });
 const TIMESTAMP_B = { timestampSigner: 'timestampB' };
 const SNAPSHOT_B = { snapshotSigner: 'snapshotB' };
 const BOTH_B = { ...TIMESTAMP_B, ...SNAPSHOT_B };
@@ -75,6 +81,10 @@ export function scenarios() {
   const rotated = { mirror: repository([rotateTimestamp], chain(3, 3, 3, TIMESTAMP_B)), expect: accept(2, 3, 3, 3) };
   // Whoever holds the revoked timestamp key can still sign for the old root.
   const revokedKey = (expect) => ({ mirror: repository([], chain(9, 9, 9)), expect });
+
+  const EXPIRED = refuse(1, 'EXPIRED_METADATA', 'ExpiredMetadataError');
+  const shortTimestamp = (now = NOW, expect = accept(1, 2, 2, 2)) => (
+    { now, mirror: repository([], chain(2, 2, 2, { timestampExpires: SOON })), expect });
 
   return [
     // A signed root is published for good and every client has to pass through it. One
@@ -250,6 +260,67 @@ export function scenarios() {
           expect: accept(3, 3, 3, 3),
         },
       ],
+    },
+    // A mirror that keeps serving the same files holds the client at an old state. The
+    // refresh has nothing to store then, and has to notice by the clock alone (5.4.4).
+    {
+      name: 'the-same-timestamp-is-accepted-until-the-second-before-it-expires',
+      steps: [shortTimestamp(), shortTimestamp(JUST_BEFORE)],
+    },
+    {
+      name: 'the-same-timestamp-is-refused-from-the-second-it-expires',
+      control: 'the-same-timestamp-is-accepted-until-the-second-before-it-expires',
+      steps: [
+        shortTimestamp(),
+        shortTimestamp(SOON, EXPIRED),
+        { now: LATER, mirror: repository([], chain(3, 2, 2)), expect: accept(1, 3, 2, 2) },
+      ],
+    },
+    {
+      name: 'a-newer-timestamp-replaces-an-expired-one',
+      steps: [shortTimestamp(), { now: LATER, mirror: repository([], chain(3, 3, 3)), expect: accept(1, 3, 3, 3) }],
+    },
+    {
+      name: 'an-expired-timestamp-is-still-a-floor',
+      control: 'a-newer-timestamp-replaces-an-expired-one',
+      steps: [
+        { mirror: repository([], chain(FAST_FORWARD, 2, 2, { timestampExpires: SOON })), expect: accept(1, FAST_FORWARD, 2, 2) },
+        { now: LATER, mirror: repository([], chain(3, 3, 3)), expect: refuse(1, 'TIMESTAMP_ROLLBACK', 'BadVersionNumberError') },
+      ],
+    },
+    {
+      name: 'a-new-timestamp-does-not-extend-an-expired-snapshot',
+      control: 'a-newer-timestamp-replaces-an-expired-one',
+      steps: [
+        { mirror: repository([], chain(2, 2, 2, { snapshotExpires: SOON })), expect: accept(1, 2, 2, 2) },
+        { now: LATER, mirror: repository([], chain(3, 2, 2, { snapshotExpires: SOON })), expect: EXPIRED },
+        { now: LATER, mirror: repository([], chain(4, 3, 2)), expect: accept(1, 4, 3, 2) },
+      ],
+    },
+    {
+      name: 'a-new-snapshot-does-not-extend-expired-targets',
+      control: 'a-newer-timestamp-replaces-an-expired-one',
+      steps: [
+        { mirror: repository([], chain(2, 2, 2, { targetsExpires: SOON })), expect: accept(1, 2, 2, 2) },
+        { now: LATER, mirror: repository([], chain(3, 3, 2, { targetsExpires: SOON })), expect: EXPIRED },
+        { now: LATER, mirror: repository([], chain(4, 4, 3)), expect: accept(1, 4, 4, 3) },
+      ],
+    },
+    {
+      name: 'a-root-that-expires-later-ends-the-refresh-until-its-successor',
+      control: 'a-newer-timestamp-replaces-an-expired-one',
+      steps: [
+        { mirror: repository([root2({ expires: SOON })], chain(2, 2, 2)), expect: accept(2, 2, 2, 2) },
+        { now: LATER, mirror: repository([root2({ expires: SOON })], chain(3, 3, 3)), expect: { ...EXPIRED, versions: { root: 2 } } },
+        { now: LATER, mirror: repository([root2({ expires: SOON }), root2({ version: 3 })], chain(3, 3, 3)), expect: accept(3, 3, 3, 3) },
+      ],
+    },
+    // The limit of all of the above, in both clients: the clock is not checked against
+    // anything, so setting it back makes expired metadata valid again.
+    {
+      name: 'a-clock-set-back-revives-expired-metadata',
+      control: 'the-same-timestamp-is-accepted-until-the-second-before-it-expires',
+      steps: [shortTimestamp(), shortTimestamp(LATER, EXPIRED), shortTimestamp()],
     },
   ];
 }

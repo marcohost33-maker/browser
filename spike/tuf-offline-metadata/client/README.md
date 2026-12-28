@@ -55,8 +55,8 @@ would freeze the client on stale targets, the attack 5.4.4 exists to report.
 Evidence: unit tests `refreshClient rejects an expired timestamp served again at
 the trusted version` and `refreshClient does not keep using expired retained
 targets on an unchanged timestamp` (`tests/tuf/tuf-client-cli.test.js`). The
-comparison of whole refreshes with python-tuf (`../differential/README.md`) does not
-hold this case **yet**: its scenarios share one point in time, and this one needs two.
+comparison of whole refreshes with python-tuf (`../differential/README.md`) covers the
+expired timestamp as well, one second before its expiry and at it.
 
 ## Persistence model
 
@@ -66,10 +66,17 @@ Each individual file uses:
 2. complete write;
 3. file `fsync`;
 4. atomic rename;
-5. parent-directory `fsync` where the platform exposes it; when the parent had to be
-   created, every directory that received a new entry from the recursive `mkdir`
-   (up to the nearest pre-existing ancestor) is fsynced as well, and each sync is
-   reported in `directorySyncs`.
+5. parent-directory `fsync` where the platform exposes it. Missing directories are
+   created one level at a time, and the directory that received the new entry is fsynced
+   before anything is put into the new one. Each sync is reported in `directorySyncs`.
+
+A run can be killed between such a step and its sync. The next run finds the result in the
+page cache, where it looks finished, and a power cut could still take it back. So each run
+first makes durable what it builds on: a refresh fsyncs the metadata directory after it
+loaded the state, a download the directory of every cached target, and an empty directory
+gets its entry synced before the first file goes into it. PostgreSQL does the same before a
+crash recovery (`recovery_init_sync_method`). The offline start check writes nothing and
+syncs nothing.
 
 This is **single-file crash safety only**. It does not yet claim a transaction across
 root/timestamp/snapshot/targets, and it does not atomically couple metadata state to
@@ -146,7 +153,7 @@ Real process kills are measured as well (BR64-04,
 `tests/tuf/tuf-client-process-kill.test.js` with `process-kill-worker.mjs`): a
 refresh process is killed with SIGKILL before every create, write, fsync, rename,
 directory fsync, unlink and mkdir it performs, and after the last one, in three
-scenarios (86 kill points). A fresh process then checks old-or-new-or-refused
+scenarios (76 kill points). A fresh process then checks old-or-new-or-refused
 (K1 to K5 in `THREAT-MODEL.md`, "Crash evidence"), also with a second kill inside
 the recovery and during the bootstrap. A SIGKILL keeps the page cache, so a missing
 fsync stays invisible to it. Power loss is therefore covered twice:
@@ -159,7 +166,7 @@ fsync stays invisible to it. Power loss is therefore covered twice:
 - **Directory half, modelled.** LazyFS cannot lose directory entries, so
   `tests/tuf/tuf-client-power-loss.test.js` builds every power-loss state of the
   recorded operations under an ALICE-style persistence model and adds K6: a
-  returned refresh survives a power cut.
+  returned refresh survives a power cut, also if the one before it was killed.
 
 Neither is measured on real hardware.
 

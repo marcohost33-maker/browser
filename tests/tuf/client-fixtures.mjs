@@ -92,14 +92,16 @@ export function chainAtVersion(fx, version) {
 }
 
 /** The chain at `version` whose targets metadata authorises `bytes` as `targetName`. */
-export function chainWithTarget(fx, version, targetName, bytes) {
+export function chainWithTargets(fx, version, files) {
   const targets = parseTufMetadataBytes(fx.targets);
   targets.signed.version = version;
-  targets.signed.targets[targetName] = {
-    ...targets.signed.targets[targetName],
-    length: bytes.length,
-    hashes: { sha256: sha256(bytes) },
-  };
+  for (const [name, bytes] of Object.entries(files)) {
+    targets.signed.targets[name] = {
+      ...targets.signed.targets[name],
+      length: bytes.length,
+      hashes: { sha256: sha256(bytes) },
+    };
+  }
   const targetsRaw = resignedRaw(targets, 'targetsA');
 
   const snapshot = parseTufMetadataBytes(fx.snapshot);

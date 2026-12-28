@@ -131,7 +131,8 @@ capability approval, secure updates, safe extraction or runtime isolation.
 - immutable bytes/capability identity for a reused application version;
 - real process kills (BR64-04): a refresh process is killed with SIGKILL before
   every mutating or durability step and after the last one, in three scenarios
-  (86 kill points); a fresh process verifies old-or-new-or-refused, no torn file,
+  (76 kill points; 86 before 2026-12-28, when a refresh still called `mkdir` for
+  directories that exist); a fresh process verifies old-or-new-or-refused, no torn file,
   no floor regression through a crash, convergent recovery and no leftover temp
   (`tests/tuf/tuf-client-process-kill.test.js`, Linux; K1-K5 in
   `client/THREAT-MODEL.md`). It found and closed two defects: temp files of a
@@ -140,11 +141,17 @@ capability approval, secure updates, safe extraction or runtime isolation.
   hold the same contract;
 - power-loss states from an ALICE-style persistence model of the recorded
   operations (43 distinct states): old-or-new-or-refused, and a returned refresh
-  survives a power cut (K6). Three fsync mutants that only this model can expose
+  survives a power cut (K6). Fsync mutants that only this model can expose
   are killed. Modelled; it stays the evidence for the directory half;
+- a killed run followed by a power cut (2026-12-28, model): found that a refresh or
+  download could return on a state which only the page cache held, among it a new root
+  with the revocations it carries. Closed: each run first syncs what it builds on, also
+  if it is refused afterwards (`tests/tuf/tuf-client-power-loss.test.js`,
+  `tests/tuf/tuf-client-download-kill.test.js`, the bootstrap in
+  `tests/tuf/tuf-client-process-kill.test.js`; six mutants);
 - power loss MEASURED for its data half on LazyFS (2026-12-26, CI only,
   `power-loss-lazyfs`, pinned build 3edad01, ext4, unprivileged):
-  - every one of the 86 kill points is followed by a cut that drops all unsynced
+  - every one of the 86 kill points (76 since 2026-12-28) is followed by a cut that drops all unsynced
     data, and K1-K6 hold;
   - every cut lost its unsynced canary and changed no published file;
   - a negative control (file fsync acknowledged, not performed) is caught at all
@@ -154,16 +161,16 @@ capability approval, secure updates, safe extraction or runtime isolation.
     (`tests/tuf/tuf-client-lazyfs.test.js`). Not real hardware;
 - I/O errors at every refresh step (2026-12-26):
   - coverage: ENOSPC at mkdir, create and write; EIO at fsync, directory fsync,
-    rename and unlink; 83 points;
+    rename and unlink; 73 points;
   - the refresh rejects with that code, publishes nothing after the failure (never
     a temp whose fsync failed: fsyncgate), and leaves no temp; K1-K5 hold for what
     it leaves;
   - two mutants only this matrix can see, a retried fsync and a swallowed
     directory-fsync error, are killed (`tests/tuf/tuf-client-io-error.test.js`);
-- the same crash evidence for `download` and its target cache (2026-11-16): a
-  real download process is killed before every step of the metadata and the target
-  directory (35 kill points in two scenarios), plus the modelled power-loss states
-  of the target's directory; old-or-new target, never before its metadata is
+- the same crash evidence for `download` and its target cache (2026-11-16; several
+  targets per call and new directories since 2026-12-28): a real download process is
+  killed before every step in every directory (64 kill points in three scenarios), plus
+  the modelled power-loss states of all directories together; old-or-new target, never before its metadata is
   committed, convergent recovery, no leftover temp, durable after return (T1-T6 in
   `client/THREAT-MODEL.md`). It confirmed one suspected defect and found three gaps, all
   closed: temps of a killed download were never removed; a link at the output path
@@ -175,21 +182,22 @@ capability approval, secure updates, safe extraction or runtime isolation.
   with an accept control; 24 corpus cases, 22 conformance, 0 disagreements. A
   rejection must now carry the exception class the case is about, after the first
   run agreed on "reject" for an API-misuse error of the oracle script;
-- whole refreshes in a row against the `Updater` of python-tuf 7.0.1 (2026-12-26): 18
-  scenarios, 44 refreshes, among them fast-forward recovery (5.3.11) and what a client
-  keeps when a refresh fails; two documented differences;
+- whole refreshes in a row against the `Updater` of python-tuf 7.0.1 (2026-12-26): 26
+  scenarios, 65 refreshes, among them fast-forward recovery (5.3.11), what a client
+  keeps when a refresh fails and, since 2026-12-28, metadata that expires between two
+  refreshes; two documented differences;
 - the official TUF conformance suite in the project profile (2026-12-26): 82 of 128 tests
   apply, 70 pass, 12 differ for a documented reason;
 - bounded fresh re-read after a concurrent change (BR64-02, at most three full
   attempts, boundary rules re-run each time, insecure state never retried) and an
   offline start check `verifyTrustedStateOffline()`;
-- 194 deterministic TUF tests, six of them only on LazyFS in CI (whole refreshes, verifier, strict JSON, client, differential gates,
+- 201 deterministic TUF tests, six of them only on LazyFS in CI (whole refreshes, verifier, strict JSON, client, differential gates,
   trust boundary, read-once, re-read, stale temps, process kills, power loss,
   download kills, target cache; one end-to-end foreign-owner case needs the
   superuser and is skipped unprivileged) plus four ADR-governance tests, all
-  locally green (2026-12-26, Linux, as superuser); 78 source-bound mutants in
+  locally green (2026-12-28, Linux, as superuser); 85 source-bound mutants in
   `differential/mutation-study.mjs`, each killed by exactly the detectors it names (a
-  failed assertion of its witness, Browser differential, python-tuf 7.0.1), 2026-12-26.
+  failed assertion of its witness, Browser differential, python-tuf 7.0.1), 2026-12-28.
 
 ### Activation-store spike (ADR-007a section 6)
 

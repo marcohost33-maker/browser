@@ -37,13 +37,18 @@ updates:
       day: monday
       time: "06:45"
       timezone: Europe/Zurich
+    # The semver-*-days of npm do not exist for this ecosystem. With them GitHub refuses
+    # the whole file and updates nothing, npm included; the only sign is a failed check
+    # on the commit (tests/governance/update-config.test.js).
     cooldown:
       default-days: 7
-      semver-major-days: 21
-      semver-minor-days: 7
-      semver-patch-days: 3
     open-pull-requests-limit: 5
     assignees:
       - marcohost33-maker
     commit-message:
       prefix: "chore(actions)"
+    # One pull request for all of them: each action has the same pin everywhere.
+    groups:
+      actions:
+        patterns:
+          - "*"

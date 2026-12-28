@@ -1,5 +1,6 @@
 import { constants as fsConstants } from 'node:fs';
 import {
+  access,
   lstat,
   mkdir,
   open,
@@ -78,58 +79,80 @@ async function syncDirectory(path) {
   }
 }
 
+async function exists(path) {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+    return false;
+  }
+}
+
+/**
+ * Whether a killed run may have made this directory and died before its entry was
+ * durable. Such a directory is empty (see createDirectories), and its parent is one this
+ * account can write to. Asking for the second keeps a parent out that belongs to someone
+ * else, and that this account may not even open for the sync.
+ */
+async function mayBeLeftover(directory) {
+  if ((await readdir(directory)).length > 0) return false;
+  try {
+    await access(dirname(directory), fsConstants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Create `parent` and whatever is missing above it, and make each entry durable with an
+ * fsync of the directory that holds it. One level at a time: nothing is put into a
+ * directory before its own entry is durable. A run that is killed here therefore leaves
+ * at most one directory whose entry a power cut may still take, and that one is empty.
+ * mkdir({ recursive: true }) in one step could leave several, and the next run, which
+ * finds them all, could not tell.
+ *
+ * `recursive` stays set for each level because it accepts a directory that somebody else
+ * creates in the meantime.
+ */
+async function createDirectories(parent) {
+  const missing = [];
+  let nearest = resolve(parent);
+  while (!(await exists(nearest)) && dirname(nearest) !== nearest) {
+    missing.unshift(nearest);
+    nearest = dirname(nearest);
+  }
+  const syncs = [];
+  const syncEntryOf = async (directory) => {
+    const path = dirname(directory);
+    syncs.push({ path, synced: await syncDirectory(path) });
+  };
+  if (await mayBeLeftover(nearest)) await syncEntryOf(nearest);
+  for (const directory of missing) {
+    // Private from the start (P2-BR59-01): a group-writable umask must not
+    // produce a trusted-state directory that the next load refuses.
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await syncEntryOf(directory);
+  }
+  return syncs;
+}
+
 /**
  * Crash-safe single-file replacement: write same-directory temp, fsync the file,
  * rename atomically, then fsync the directory where the platform supports it.
  *
  * This is not a multi-file transaction and does not yet couple package activation
  * to metadata persistence.
- */
-/**
- * mkdir({ recursive: true }) adds one directory entry to the parent of EVERY
- * directory it creates. Each of those entries is durable only after an fsync of
- * the directory that holds it, i.e. of every missing directory's parent, up to
- * and including the nearest pre-existing ancestor. Returns those parents
- * deepest-first; empty when `parent` already exists.
  *
- * Determined by walking up with lstat BEFORE mkdir rather than from mkdir's
- * return value, whose form is platform-specific (Windows returns a \\?\ path).
- * A directory created concurrently by someone else only adds a harmless extra
- * fsync; it can never drop one we need.
- */
-async function parentsOfMissingDirectories(parent) {
-  const parents = [];
-  let dir = resolve(parent);
-  while (true) {
-    try {
-      await lstat(dir);
-      return parents;
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error;
-    }
-    const up = dirname(dir);
-    if (up === dir) return parents;
-    parents.push(up);
-    dir = up;
-  }
-}
-
-/**
  * `afterMkdir(parent)` runs once the parent directory exists and before any byte
  * is written; initClient() uses it to check the location again (see there).
  */
 export async function atomicWriteFile(path, bytes, { afterMkdir } = {}) {
   const data = Buffer.from(bytes);
   const parent = dirname(path);
-  const ancestorsToSync = await parentsOfMissingDirectories(parent);
-  // Private from the start (P2-BR59-01): a group-writable umask must not
-  // produce a trusted-state directory that the next load refuses.
-  await mkdir(parent, { recursive: true, mode: 0o700 });
+  const directorySyncs = await createDirectories(parent);
   await afterMkdir?.(parent);
-  const directorySyncs = [];
-  for (const directory of ancestorsToSync) {
-    directorySyncs.push({ path: directory, synced: await syncDirectory(directory) });
-  }
 
   const tempPath = join(
     parent,
@@ -1088,6 +1111,11 @@ export async function refreshClient({
   // Every write below goes to the directory the boundary check approved.
   const { metadataDir } = before;
   const staleTempsRemoved = await sweepStaleTempFiles(metadataDir);
+  // What was just loaded may come from a refresh that was killed between a rename (or the
+  // removal of the marker) and the sync after it. It looks finished in the page cache, and
+  // a power cut could still take it back. This refresh builds on it, also if it is refused
+  // later: a new root that was found here must not get lost again with what it revokes.
+  await syncDirectory(metadataDir);
   const metadataBase = baseUrl(metadataUrl, 'metadata URL');
   const fetchBytes = (url, options) => fetchBounded(url, { ...options, fetchImpl });
 
@@ -1340,6 +1368,7 @@ export async function downloadTargets({
 
   const targetBase = baseUrl(targetBaseUrl, 'target base URL');
   const downloaded = [];
+  const cachedIn = new Set();
 
   for (const targetName of targetNames) {
     validateTargetPath(targetName, limits);
@@ -1350,6 +1379,7 @@ export async function downloadTargets({
     const staleTempsRemoved = await sweepStaleTargetTemps(outputPath);
     const cached = await readVerifiedCachedTarget(outputPath, descriptor, limits);
     if (cached !== null) {
+      cachedIn.add(dirname(outputPath));
       downloaded.push({
         targetName, outputPath, cached: true, bytes: cached.length, staleTempsRemoved,
       });
@@ -1378,6 +1408,8 @@ export async function downloadTargets({
       staleTempsRemoved,
     });
   }
+  // As in refreshClient: a killed download may have renamed the file and not synced it.
+  for (const directory of cachedIn) await syncDirectory(directory);
 
   return { refresh, downloaded };
 }
