@@ -155,6 +155,8 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 - **Dependabot lief nie.** `.github/dependabot.yml` enthielt seit dem 14. Juli Angaben, die
   es fuer `github-actions` nicht gibt; GitHub verwarf deshalb die ganze Datei, npm
   eingeschlossen. Behoben, dazu ein Test, der gueltige Angaben je Oekosystem verlangt.
+  npm schreibt ausserdem keine Registry-Adressen mehr in den Lockfile (`.npmrc`), denn
+  daran waere jeder Vorschlag fuer npm gescheitert.
 - Zwei Workflows riefen `node --test` direkt auf und umgingen damit das
   Vollstaendigkeits-Gate; sie laufen jetzt ueber `scripts/run-tests.js`.
 - Jede Action hat ueberall denselben Pin mit genannter Version (`actions/upload-artifact`

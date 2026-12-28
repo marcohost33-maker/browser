@@ -22,6 +22,14 @@ aktuell".
 - `tests/governance/update-config.test.js` prueft vor dem Merge, dass jedes Oekosystem nur
   Angaben enthaelt, die es dort gibt, und dass npm und die Actions beide erfasst sind.
 
+## Nachtrag am selben Tag: der erste echte Lauf
+
+Minuten nach dem Merge kamen die ersten beiden Vorschlaege (#74, #75). Der fuer npm war
+rot: npm schreibt zu jedem Paket die Adresse der Registry in den Lockfile, und
+`lockfile:check` verbietet sie. So waere jeder Vorschlag fuer npm gescheitert. Seither steht
+`omit-lockfile-registry-resolved=true` in `.npmrc`; ohne die Zeile schreibt npm bei
+derselben Aktualisierung 18 Adressen, mit ihr keine.
+
 ## Lehre
 
 Ein Dienst, der nur etwas sagt, wenn er etwas findet, braucht einen Beleg, dass er laeuft.
