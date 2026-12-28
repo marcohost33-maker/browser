@@ -23,7 +23,7 @@
     "verify:local": "node scripts/verify-local.js"
   },
   "devDependencies": {
-    "markdownlint": "0.41.1"
+    "markdownlint": "0.42.2"
   },
   "overrides": {
     "katex": "0.18.4"
