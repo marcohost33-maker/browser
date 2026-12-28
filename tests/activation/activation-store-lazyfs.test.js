@@ -9,8 +9,9 @@
 //
 // Controls, so that a green matrix cannot be vacuous:
 //   canary         every cut proves that it lost unsynced data;
-//   calibration    a hard link keeps or loses the data of its file (the lock is
-//                  published by link; the calibration of the TUF test does the rest);
+//   calibration    hard links and read-only files, which the TUF client does not use:
+//                  the store publishes its lock by link and creates objects with mode
+//                  0444 (the calibration of the TUF test does the rest);
 //   three lies     the sync of lock, object or commit files acknowledged but not
 //                  performed: each is caught exactly at the crash points at which such a
 //                  file has its public name and no other sync covers it;
@@ -24,7 +25,7 @@
 // (.github/workflows/power-loss-lazyfs.yml) they fail instead. Evidence goes to
 // BROWSER_LAZYFS_EVIDENCE when it is set.
 import assert from 'node:assert/strict';
-import { link, mkdir, open, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, open, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -101,35 +102,46 @@ const at = (trace, crashAt) => (crashAt > trace.length
   ? 'after the last call'
   : `before ${trace[crashAt - 1].kind} ${trace[crashAt - 1].path}`);
 
-test('LazyFS calibration: a hard link shares the data of its file, synced or lost', {
+test('LazyFS calibration: hard links and read-only files keep what was synced and lose the rest', {
   skip: LAZYFS_SKIP,
   timeout: 60_000,
 }, () => onLazyFs(async (backend) => {
   const directory = join(backend.root, 'calibration');
   await mkdir(directory, { mode: 0o700 });
   const bytes = Buffer.alloc(5000, 0x61);
-  for (const [name, synced, unlinked] of [
-    ['kept', true, true], ['kept-both', true, false], ['lost', false, true], ['lost-both', false, false],
-  ]) {
-    const first = join(directory, `${name}.tmp`);
-    const handle = await open(first, 'wx', 0o444);
-    try {
-      await handle.writeFile(bytes);
-      if (synced) await handle.sync();
-    } finally {
-      await handle.close();
+  // The two modes of the store: records and the lock, objects.
+  for (const mode of [0o600, 0o444]) {
+    for (const synced of [true, false]) {
+      const name = `${mode.toString(8)}-${synced ? 'synced' : 'unsynced'}`;
+      const handle = await open(join(directory, `${name}.tmp`), 'wx', mode);
+      try {
+        await handle.writeFile(bytes);
+        if (synced) await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await link(join(directory, `${name}.tmp`), join(directory, `${name}.first`));
+      await link(join(directory, `${name}.tmp`), join(directory, `${name}.second`));
+      await unlink(join(directory, `${name}.tmp`));
     }
-    await link(first, join(directory, name));
-    if (unlinked) await unlink(first);
   }
   assert.equal(await cutPower(backend, directory), true, 'the cut lost no unsynced data');
-  assert.deepEqual(await readFile(join(directory, 'kept')), bytes);
-  assert.deepEqual(await readFile(join(directory, 'kept-both')), bytes);
-  assert.deepEqual(await readFile(join(directory, 'kept-both.tmp')), bytes);
-  assert.equal((await stat(join(directory, 'kept-both'))).nlink, 2);
-  for (const name of ['lost', 'lost-both', 'lost-both.tmp']) {
-    assert.equal((await readFile(join(directory, name))).length, 0, `${name}: unsynced data survived`);
+  const left = {};
+  for (const name of (await readdir(directory)).filter((entry) => !entry.startsWith('canary-')).sort()) {
+    const content = await readFile(join(directory, name));
+    left[name] = content.equals(bytes) ? 'all' : `${content.length} bytes`;
   }
+  assert.deepEqual(left, {
+    '444-synced.first': 'all',
+    '444-synced.second': 'all',
+    '444-unsynced.first': '0 bytes',
+    '444-unsynced.second': '0 bytes',
+    '600-synced.first': 'all',
+    '600-synced.second': 'all',
+    '600-unsynced.first': '0 bytes',
+    '600-unsynced.second': '0 bytes',
+  });
+  assert.equal((await stat(join(directory, '600-synced.second'))).nlink, 2);
 }));
 
 test('power loss on LazyFS at every crash point, and again after recovery, leaves the store in the old or the new state', {

@@ -3,7 +3,7 @@
   "skips": [
     {
       "file": "tests/activation/activation-store-lazyfs.test.js",
-      "test": "LazyFS calibration: a hard link shares the data of its file, synced or lost",
+      "test": "LazyFS calibration: hard links and read-only files keep what was synced and lose the rest",
       "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
       "ci": "skipped",
       "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"

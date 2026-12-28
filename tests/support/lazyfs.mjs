@@ -14,7 +14,10 @@
 //     handler (the kernel turns its ENOSYS into success). LazyFS therefore cannot
 //     see a missing directory sync; the models cover that half
 //     (tuf-client-power-loss.test.js, spike/activation-store/harness/model-fs.js);
-//   - a hard link shares the cached data of its file, through the inode number.
+//   - a hard link shares the cached data of its file, through the inode number;
+//   - fsync opens the file again by its path, for writing, and ignores a failure. For a
+//     read-only file of an unprivileged user it then reports success and writes nothing,
+//     so the build action gives the binary (not the tests) CAP_DAC_OVERRIDE.
 //
 // Commands go to the faults FIFO, one per write, newline-terminated (LazyFS reads at
 // most 255 bytes per command). LazyFS opens the completion FIFO once, for writing,
