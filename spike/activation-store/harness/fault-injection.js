@@ -105,27 +105,34 @@ export function createCrashingIo(io, { crashAt = Number.POSITIVE_INFINITY, crash
   };
 }
 
+// `onSkip(kind, path)` is told of every sync that was acknowledged and not performed, so
+// that a control which must stay silent can prove that there was something to see.
 export function createLyingIo(io, {
   skipFileSync = () => false,
   skipDirectorySync = () => false,
   skipPublishedSync = () => false,
+  onSkip = () => {},
 } = {}) {
   return {
     ...io,
     async syncDir(path) {
-      if (skipDirectorySync(path)) return true;
-      return io.syncDir(path);
+      if (!skipDirectorySync(path)) return io.syncDir(path);
+      onSkip('syncDir', path);
+      return true;
     },
     async syncFile(path) {
-      if (skipPublishedSync(path)) return true;
-      return io.syncFile(path);
+      if (!skipPublishedSync(path)) return io.syncFile(path);
+      onSkip('syncFile', path);
+      return true;
     },
     async createExclusive(path, mode) {
       const handle = await io.createExclusive(path, mode);
       if (!skipFileSync(path)) return handle;
       return {
         write: (bytes) => handle.write(bytes),
-        async sync() {},
+        async sync() {
+          onSkip('sync', path);
+        },
         close: () => handle.close(),
       };
     },

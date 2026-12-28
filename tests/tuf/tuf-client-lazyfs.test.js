@@ -29,9 +29,12 @@
 //                  half stays with the ALICE model; if LazyFS ever starts to lose
 //                  directory entries, this test says so.
 //
-// Without LazyFS (BROWSER_LAZYFS_BIN unset) the LazyFS tests skip; with
-// BROWSER_REQUIRE_LAZYFS=1 (.github/workflows/power-loss-lazyfs.yml) they fail
-// instead. Evidence rows go to BROWSER_TUF_KILL_REPORT when it is set, bound to the
+// The last two must stay silent, so every run with a lie also proves that the syncs
+// before its kill point were left out (lieProblem in ../support/power-loss-evidence.mjs).
+//
+// Without LazyFS the LazyFS tests skip; with BROWSER_REQUIRE_LAZYFS=1
+// (.github/workflows/power-loss-lazyfs.yml) or a BROWSER_LAZYFS_BIN they fail
+// instead (lazyfsGate, same module). Evidence rows go to BROWSER_TUF_KILL_REPORT when it is set, bound to the
 // LazyFS build by BROWSER_LAZYFS_PROVENANCE (scripts/build-lazyfs.mjs).
 import assert from 'node:assert/strict';
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
@@ -42,21 +45,20 @@ import { MATRIX_SKIP, scenarios, writeReport } from './crash-matrix-support.mjs'
 import {
   canarySize,
   describeProvenance,
-  LAZYFS_REQUIRED,
   lazyfsUnavailable,
   mountLazyFs,
   nullBackend,
   provenance,
   writeCanary,
 } from '../support/lazyfs.mjs';
+import { lazyfsGate } from '../support/power-loss-evidence.mjs';
 import { firstPublished, lazyfsMatrix } from './lazyfs-support.mjs';
 
-const UNAVAILABLE = lazyfsUnavailable();
-const LAZYFS_SKIP = MATRIX_SKIP || (!LAZYFS_REQUIRED && UNAVAILABLE);
+const { skip: LAZYFS_SKIP, refusal: REFUSAL } = lazyfsGate(process.env, lazyfsUnavailable(), MATRIX_SKIP);
 const K1_VIOLATION = /\.json is neither the old nor the new file/;
 
 function requireLazyFs() {
-  assert.equal(UNAVAILABLE, null, `BROWSER_REQUIRE_LAZYFS=1, but ${UNAVAILABLE}`);
+  assert.equal(REFUSAL, null);
 }
 
 async function writeUnsynced(path, bytes) {

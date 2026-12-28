@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { canarySize, durableCopy, writeCanary } from '../support/lazyfs.mjs';
+import { lieProblem } from '../support/power-loss-evidence.mjs';
 import {
   assertProtocolSteps,
   digests,
@@ -73,7 +74,8 @@ export async function lazyfsMatrix(backend, fx, scenario, { lie = null, lastOnly
     const tag = `k${killAt}`;
     const metadataDir = join(caseRoot, tag);
     await durableCopy(template, metadataDir);
-    await killRefresh(base, metadataDir, tag, ctx.newBundle, killAt, trace.steps, lie ? { lie } : {});
+    const log = await killRefresh(base, metadataDir, tag, ctx.newBundle, killAt, trace.steps, lie ? { lie } : {});
+    if (lie) assert.equal(lieProblem(log, trace.steps, killAt, lie), null, context);
 
     const canary = join(caseRoot, `${tag}.canary`);
     await writeCanary(canary);

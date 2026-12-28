@@ -568,6 +568,16 @@ async function prepareModel(variant, scenario, wrap) {
   };
 }
 
+// A crash point counts only if the crash happened there. `total` is the number of
+// mutating calls of the uninterrupted run; `crashAt` one above it means that the run
+// must have returned.
+export function assertCrashed({ crashed, trace }, crashAt, total) {
+  const before = Math.min(crashAt - 1, total);
+  if (crashed !== (crashAt <= total) || trace.length !== before) {
+    throw new Error(`crash point ${crashAt} of ${total}: ${crashed ? 'crashed' : 'not crashed'} after ${trace.length} mutating calls`);
+  }
+}
+
 async function crashOperation(base, scenario, crashAt, wrap) {
   const machine = base.machine.clone();
   const crashing = createCrashingIo(wrap(machine.io()), { crashAt });
@@ -576,6 +586,7 @@ async function crashOperation(base, scenario, crashAt, wrap) {
   } catch (error) {
     if (!(error instanceof SimulatedCrash)) return { machine, error };
   }
+  assertCrashed(crashing, crashAt, base.mutations);
   return { machine, error: null };
 }
 
@@ -602,6 +613,7 @@ async function checkRecoveryCrashes(crashed, scenario, expected, target, context
         continue;
       }
     }
+    assertCrashed(crashing, point, counting.trace.length);
     target.distinctStates += 1;
     const result = await recoverAndCheck(attempt.io(), MODEL_ROOT, 'recovery-retry', scenario, expected);
     const violations = [...result.violations];
@@ -785,14 +797,16 @@ async function prepareRealFs(io, workspace, scenario, wrap = (inner) => inner) {
   };
 }
 
-// Runs the operation until its `crashAt`-th mutating call. Returns what it threw, if
-// that was anything but the simulated crash.
-async function crashOnRealFs(io, scenario, root, crashAt, wrap = (inner) => inner) {
+// Runs the operation until its `crashAt`-th mutating call of `total`. Returns what it
+// threw, if that was anything but the simulated crash.
+async function crashOnRealFs(io, scenario, root, crashAt, total, wrap = (inner) => inner) {
+  const crashing = createCrashingIo(wrap(io), { crashAt });
   try {
-    await scenario.operation(environment(createCrashingIo(wrap(io), { crashAt }).io, root, 'operation'));
+    await scenario.operation(environment(crashing.io, root, 'operation'));
   } catch (error) {
     if (!(error instanceof SimulatedCrash)) return error;
   }
+  assertCrashed(crashing, crashAt, total);
   return null;
 }
 
@@ -811,7 +825,7 @@ export async function runRealFsProcessCrashMatrix({ scenarios = SCENARIOS, baseD
         const attemptDirectory = join(workspace, `${scenario.name}-${crashAt}`);
         await cp(template, attemptDirectory, { recursive: true });
         const root = join(attemptDirectory, 'apps', 'store');
-        const error = await crashOnRealFs(io, scenario, root, crashAt);
+        const error = await crashOnRealFs(io, scenario, root, crashAt, mutations);
         if (error) {
           record(target, [`operation-threw:${describe(error)}`], { crashAt });
           continue;
@@ -843,8 +857,11 @@ const inStore = (path) => path.replaceAll(/[^ ]*[\\/]apps[\\/]store/g, '');
 // Per crash point: crash, cut, recover, cut again, recover again, repeat the operation.
 // Such a filesystem never takes back a rename, link or unlink, so with every barrier in
 // place a cut changes nothing that a reader could see before it. `wrap` runs the
-// operation (not the recovery) on an io that lies about its syncs.
-export async function runPowerLossMatrix({ disk, scenarios = SCENARIOS, wrap, baseDirectory = tmpdir() }) {
+// operation, `wrapRecovery` the first recovery, on an io that lies about its syncs: the
+// first cut has to expose the one, the second cut the other.
+export async function runPowerLossMatrix({
+  disk, scenarios = SCENARIOS, wrap, wrapRecovery = (inner) => inner, baseDirectory = tmpdir(),
+}) {
   const io = createNodeIo();
   const workspace = await mkdtemp(join(baseDirectory, 'activation-power-loss-'));
   const results = [];
@@ -856,7 +873,7 @@ export async function runPowerLossMatrix({ disk, scenarios = SCENARIOS, wrap, ba
         const directory = join(disk.root, `${scenario.name}-${crashAt}`);
         await disk.copyDurably(template, directory);
         const root = join(directory, 'apps', 'store');
-        const error = await crashOnRealFs(io, scenario, root, crashAt, wrap);
+        const error = await crashOnRealFs(io, scenario, root, crashAt, trace.length, wrap);
         if (error) throw error;
         const violations = [];
         const visible = await observeAfterCrash(io, root);
@@ -864,7 +881,7 @@ export async function runPowerLossMatrix({ disk, scenarios = SCENARIOS, wrap, ba
         const left = await observeAfterCrash(io, root);
         if (left !== visible) violations.push('visible-state-lost');
         if (crashAt > trace.length && left !== expected.new) violations.push('returned-operation-lost');
-        const recovered = await recoverAndCheck(io, root, 'recovery', scenario, expected);
+        const recovered = await recoverAndCheck(wrapRecovery(io), root, 'recovery', scenario, expected);
         violations.push(...recovered.violations);
         if (violations.length === 0) {
           cuts.push(await disk.cut(directory));

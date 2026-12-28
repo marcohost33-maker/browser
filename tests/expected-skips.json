@@ -38,6 +38,13 @@
     },
     {
       "file": "tests/activation/activation-store-lazyfs.test.js",
+      "test": "negative control on LazyFS: a recovery whose file syncs are not performed is caught by the second cut, exactly where it writes the marker",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/activation/activation-store-lazyfs.test.js",
       "test": "without lost data the same unperformed syncs go unseen: the detection comes from the cut, not from the harness",
       "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
       "ci": "runs",

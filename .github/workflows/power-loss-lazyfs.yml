@@ -23,6 +23,8 @@ on:
       - ".github/actions/build-lazyfs/**"
       - "scripts/build-lazyfs.mjs"
       - "scripts/run-tests.js"
+      - "scripts/lib/**"
+      - "tests/expected-skips.json"
       - "spike/tuf-offline-metadata/**"
       - "spike/activation-store/**"
       - "tests/tuf/**"
@@ -151,7 +153,7 @@ jobs:
       - name: Check that the evidence is complete
         run: |
           set -euo pipefail
-          for report in matrix unsynced-lock unsynced-object unsynced-commit; do
+          for report in matrix unsynced-lock unsynced-object unsynced-commit unsynced-recovery; do
             test -s "$EVIDENCE/activation-store-$report.json" || { echo "missing evidence $report"; exit 1; }
           done
 
