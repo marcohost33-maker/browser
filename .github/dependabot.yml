@@ -1,5 +1,7 @@
 version: 2
 updates:
+  # Dependabot runs npm with the .npmrc of this repository. Without its
+  # omit-lockfile-registry-resolved every update fails `npm run lockfile:check`.
   - package-ecosystem: npm
     directory: /
     schedule:

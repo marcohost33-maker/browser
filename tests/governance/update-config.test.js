@@ -1,4 +1,4 @@
-// What keeps the pinned actions current, and how CI starts the tests. All three rules
+// What keeps the pinned actions current, and how CI starts the tests. All these rules
 // come from something that was wrong for months without a red check on any pull request.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -72,6 +72,13 @@ test('Dependabot gets a configuration that GitHub accepts, for npm and for the a
     ['github-actions has no cooldown option semver-major-days']);
   assert.deepEqual(dependabotProblems(text.replace('github-actions', 'docker')),
     ['github-actions is not updated', 'docker has no cooldown option default-days']);
+});
+
+// scripts/validate-lockfile.js refuses the registry URLs that npm writes by default, so
+// that every update by npm or Dependabot was red until someone removed them by hand.
+test('npm writes the lockfile in the form that lockfile:check accepts', () => {
+  const npmrc = readFileSync(`${github}../.npmrc`, 'utf8').split(/\r?\n/);
+  assert.ok(npmrc.includes('omit-lockfile-registry-resolved=true'));
 });
 
 // Plain `node --test` is green for an empty file and for a pattern that matches nothing,
