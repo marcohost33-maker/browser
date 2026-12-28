@@ -113,6 +113,8 @@ test('the target sweep never follows a link, never removes a directory, and tole
   const victim = join(dir, 'victim.txt');
   await writeFile(victim, 'keep me');
   await symlink(victim, join(dir, `.demo.bin.tmp-${dead}-1`));
+  // The link alone first: removing a directory throws, and would hide the link.
+  assert.deepEqual(await sweepStaleTargetTemps(join(dir, 'demo.bin')), []);
   await mkdir(join(dir, `.demo.bin.tmp-${dead}-2`));
 
   assert.deepEqual(await sweepStaleTargetTemps(join(dir, 'demo.bin')), []);
@@ -191,7 +193,8 @@ test('a huge file at the output path is not read into memory to learn it is not 
   await handle.truncate(2 ** 31 + 1);
   await handle.close();
 
-  const result = await download();
+  let result;
+  await assert.doesNotReject(async () => { result = await download(); }, 'the file was read whole');
   assert.equal(result.downloaded[0].cached, false);
   assert.equal(counter.targetRequests, 1);
   assert.deepEqual(await readFile(outputPath), TARGET);

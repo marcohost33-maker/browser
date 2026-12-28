@@ -256,7 +256,9 @@ test('a reset without a marker, as an earlier version left it, also survives a c
   const honest = { ...rotated, ...chainFiles(buildChain({ timestampVersion: 3, snapshotVersion: 3, timestampSigner: 'timestampB' })) };
   // Now the timestamp is the new one and the fast-forwarded snapshot is still there.
   await dieBeforeRename('snapshot.json', 1, () => refresh(honest));
-  assert.equal((await refresh(honest)).trustedState.versions.snapshot, 3);
+  let next;
+  await assert.doesNotReject(async () => { next = await refresh(honest); }, 'the fast-forwarded snapshot is a floor again');
+  assert.equal(next.trustedState.versions.snapshot, 3);
 });
 
 test('with an invalid clock a refresh stops before it asks for a timestamp', async () => {

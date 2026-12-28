@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/tuf-ed25519-differential.yml"
+      - "scripts/lib/**"
       - "spike/tuf-offline-metadata/**"
       - "tests/tuf/**"
   push:
@@ -11,6 +12,7 @@ on:
       - main
     paths:
       - ".github/workflows/tuf-ed25519-differential.yml"
+      - "scripts/lib/**"
       - "spike/tuf-offline-metadata/**"
       - "tests/tuf/**"
   schedule:
@@ -24,10 +26,9 @@ jobs:
   differential:
     # Pinned image, like every other job here (ubuntu-latest moves between releases).
     runs-on: ubuntu-24.04
-    # Nearly all of it is the mutation study (78 mutants: seven with the crash
-    # matrices, two with the I/O error matrix). With 73 mutants the job took 20 min
-    # here on 2026-12-26, so the margin is kept wide.
-    timeout-minutes: 40
+    # Most of it is the mutation study: 78 mutants took 2 min on four cores on
+    # 2026-12-26, since each is judged by its witness and not by the whole suite.
+    timeout-minutes: 20
 
     steps:
       - name: Checkout

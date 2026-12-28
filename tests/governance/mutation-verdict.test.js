@@ -1,11 +1,17 @@
 // What counts as "a test noticed the missing control" (scripts/lib/mutation-verdict.js),
-// and whether the activation-store check applies it to real runs.
+// and whether the activation-store check and the TUF mutation study apply it to real runs.
 
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { applyEdits, isBaseline, judgeRun, VERDICTS } from '../../scripts/lib/mutation-verdict.js';
+import { runWitness } from '../../scripts/lib/witness-run.mjs';
 import { checkMutations } from '../../spike/activation-store/harness/mutation-check.mjs';
+import { main as mutationStudy } from '../../spike/tuf-offline-metadata/differential/mutation-study.mjs';
 
 const FILE = 'some.test.js';
 const event = (type, name, { nesting = 0, skip = null, failure = null } = {}) => (
@@ -85,4 +91,126 @@ test('the activation-store check tells a killed mutant from a broken one', async
     ['stale', VERDICTS.NOT_APPLIED],
     ['no such test', VERDICTS.BASELINE_RED],
   ]);
+});
+
+const temporary = (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'mutation-verdict-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  return dir;
+};
+
+async function study(t, detectors, mutants) {
+  const file = path.join(temporary(t), 'report.json');
+  const exitCode = await mutationStudy([file, '--detectors', detectors], mutants);
+  const report = JSON.parse(readFileSync(file, 'utf8'));
+  return { exitCode, report, statuses: report.mutants.map(({ id, status, killed_by: by }) => [id, status, by ?? null]) };
+}
+
+const CORE = 'spike/tuf-offline-metadata/tuf-offline.js';
+const escapes = {
+  file: CORE,
+  find: 'const canonicalString = (value) => ',
+  witness: { file: 'tuf-offline.test.js', test: 'canonical JSON escapes only the quote' },
+  detectableBy: ['unit'],
+};
+const errorCode = {
+  file: CORE,
+  find: "'INVALID_TIMESTAMP_META'",
+  replace: "'SOMETHING_ELSE'",
+  witness: { file: 'tuf-offline.test.js', test: 'rejects timestamp metadata that describes anything beyond' },
+};
+const roleBinding = {
+  file: CORE,
+  find: '    if (!role.keyids.includes(signature.keyid)) continue;',
+  replace: '',
+  witness: { file: 'tuf-offline-hardening.test.js', test: 'timestamp signed by the snapshotA key' },
+};
+
+test('the TUF study tells a mutant that its witness noticed from one that only broke it', async (t) => {
+  const { exitCode, report, statuses } = await study(t, 'unit', [
+    { id: 'noticed', ...escapes, replace: 'const canonicalString = (value) => JSON.stringify(value) || ' },
+    { id: 'not noticed', ...escapes, replace: 'const canonicalString = (value) => "" + ' },
+    // Only for a control character: the fixtures of the file need the function too.
+    { id: 'only throws', ...escapes, replace: "const canonicalString = (value) => (/[\\0-\\x1f]/.test(value) ? null.x : '') + " },
+    { id: 'does not load', ...escapes, replace: 'const canonicalString = (value => ' },
+  ]);
+  assert.equal(exitCode, 1);
+  assert.deepEqual(statuses, [
+    ['noticed', 'killed', ['unit']],
+    ['not noticed', 'survived', []],
+    ['only throws', 'crashed', []],
+    ['does not load', 'crashed', []],
+  ]);
+  assert.deepEqual(report.mutants.map((mutant) => mutant.detectors.unit.verdict), [
+    VERDICTS.KILLED, VERDICTS.SURVIVED, VERDICTS.ERROR_ONLY, VERDICTS.NO_VERDICT,
+  ]);
+});
+
+test('the TUF study checks the claim which detectors notice a mutant, in both directions', async (t) => {
+  const { exitCode, statuses } = await study(t, 'unit,differential', [
+    { id: 'right', ...roleBinding, detectableBy: ['unit', 'differential'] },
+    { id: 'one too many', ...errorCode, detectableBy: ['unit', 'differential'] },
+    { id: 'one too few', ...roleBinding, detectableBy: ['unit'] },
+    { id: 'the wrong one', ...errorCode, detectableBy: ['differential'] },
+    { id: 'none that ran', ...errorCode, detectableBy: ['python'] },
+  ]);
+  assert.equal(exitCode, 1);
+  assert.deepEqual(statuses, [
+    ['right', 'killed', ['unit', 'differential']],
+    ['one too many', 'misattributed', ['unit']],
+    ['one too few', 'misattributed', ['unit', 'differential']],
+    ['the wrong one', 'misattributed', ['unit']],
+    ['none that ran', 'not-evaluated', null],
+  ]);
+});
+
+test('a TUF study that evaluated nothing is not a passed one', async (t) => {
+  const kills = { ...escapes, replace: 'const canonicalString = (value) => JSON.stringify(value) || ' };
+  const asked = { id: 'asked', ...kills };
+  const notAsked = { id: 'not asked', ...kills, detectableBy: ['python'] };
+  assert.equal((await study(t, 'unit', [asked, notAsked])).exitCode, 0, 'the one that was asked is noticed');
+  const nothing = await study(t, 'unit', [notAsked]);
+  assert.deepEqual(nothing.statuses, [['not asked', 'not-evaluated', null]]);
+  assert.equal(nothing.exitCode, 1);
+  assert.equal((await study(t, 'unit', [])).exitCode, 1, 'no mutant at all');
+});
+
+test('the TUF study judges nothing while a witness does not pass on the unchanged source', async (t) => {
+  const { exitCode, report } = await study(t, 'unit', [
+    { id: 'fine', ...escapes, replace: 'const canonicalString = (value) => JSON.stringify(value) || ' },
+    { id: 'no such test', ...errorCode, detectableBy: ['unit'], witness: { ...errorCode.witness, test: 'no test has this name' } },
+  ]);
+  assert.equal(exitCode, 1);
+  assert.deepEqual(report.summary, { baseline_clean: false });
+  assert.deepEqual(report.baseline.unit.map((row) => row.verdict), [VERDICTS.SURVIVED, VERDICTS.NO_WITNESS]);
+  assert.deepEqual(report.mutants, []);
+});
+
+test('a witness that hangs is ended with every process it started', async (t) => {
+  const root = temporary(t);
+  writeFileSync(path.join(root, 'hangs.test.mjs'), `
+    import { appendFileSync } from 'node:fs';
+    import test from 'node:test';
+    test('hangs', () => new Promise((resolve) => {
+      const beat = setInterval(() => appendFileSync('beats', '.'), 50);
+      setTimeout(() => { clearInterval(beat); resolve(); }, 20_000);
+    }));
+  `);
+  const started = Date.now();
+  const judged = await runWitness({ root, file: 'hangs.test.mjs', pattern: 'hangs', timeLimitMs: 3_000 });
+  assert.deepEqual(judged, { verdict: VERDICTS.TIMEOUT, witnesses: [] });
+  assert.ok(Date.now() - started < 15_000, 'the run was not ended at its limit');
+  // Windows has no process groups: there the file of the test runs on to its own end.
+  if (process.platform === 'win32') return;
+  const beats = () => readFileSync(path.join(root, 'beats'), 'utf8').length;
+  const last = beats();
+  await delay(1_000);
+  assert.equal(beats(), last, 'the file of the test is still running');
+});
+
+test('what judges a mutant also starts the workflow that asks it', () => {
+  for (const workflow of ['activation-store-ci.yml', 'tuf-ed25519-differential.yml']) {
+    const text = readFileSync(new URL(`../../.github/workflows/${workflow}`, import.meta.url), 'utf8');
+    assert.equal(text.split('- "scripts/lib/**"').length - 1, 2, `${workflow}: pull_request and push`);
+  }
 });
