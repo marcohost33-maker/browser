@@ -75,17 +75,17 @@ const LIES = [
   },
 ];
 
-// An io that acknowledges the file syncs `unsynced` names without performing them, and
-// how many it left out.
+// An io that acknowledges the syncs `unsynced` names without performing them, and how
+// many it left out.
 function lying(unsynced) {
   const lie = { skipped: 0 };
-  lie.wrap = (io) => createLyingIo(io, {
-    skipFileSync: (path) => unsynced.test(path),
-    onSkip: () => { lie.skipped += 1; },
-  });
+  lie.wrap = (io) => createLyingIo(io, { ...unsynced, onSkip: () => { lie.skipped += 1; } });
   return lie;
 }
-const ANY_FILE = /^/;
+const EVERY_WRITTEN_FILE = { skipFileSync: () => true };
+// The store syncs a published file once more under its new name. A recovery that does
+// only that still makes its marker durable.
+const EVERY_FILE = { ...EVERY_WRITTEN_FILE, skipPublishedSync: () => true };
 const only = (scenario) => SCENARIOS.filter(({ name }) => name === scenario);
 const markerPublished = (done) => done.some(({ kind, path }) => kind === 'rename' && path.endsWith('/STORE'));
 
@@ -193,7 +193,7 @@ for (const lie of LIES) {
     skip: LAZYFS_SKIP,
     timeout: 300_000,
   }, (t) => onLazyFs(async (backend) => {
-    const liar = lying(lie.unsynced);
+    const liar = lying({ skipFileSync: (path) => lie.unsynced.test(path) });
     const [{ trace, rows }] = await runPowerLossMatrix({ disk: diskOn(backend), scenarios: only('update'), wrap: liar.wrap });
     await writeEvidence(`activation-store-unsynced-${lie.name}`, { ...provenance(backend), trace, rows });
     assert.deepEqual(cutProblems({ trace, rows }, { clears: backend.clears }), []);
@@ -213,7 +213,7 @@ test('negative control on LazyFS: a recovery whose file syncs are not performed 
   skip: LAZYFS_SKIP,
   timeout: 120_000,
 }, (t) => onLazyFs(async (backend) => {
-  const liar = lying(ANY_FILE);
+  const liar = lying(EVERY_FILE);
   const [{ trace, rows }] = await runPowerLossMatrix({
     disk: diskOn(backend), scenarios: only('create-store'), wrapRecovery: liar.wrap,
   });
@@ -235,8 +235,8 @@ test('without lost data the same unperformed syncs go unseen: the detection come
   skip: process.platform === 'win32' ? 'the power cut is emulated for POSIX only' : false,
   timeout: 120_000,
 }, () => withBackend(nullBackend, async (backend) => {
-  const operation = lying(ANY_FILE);
-  const recovery = lying(ANY_FILE);
+  const operation = lying(EVERY_WRITTEN_FILE);
+  const recovery = lying(EVERY_FILE);
   const [updated] = await runPowerLossMatrix({ disk: diskOn(backend), scenarios: only('update'), wrap: operation.wrap });
   const [created] = await runPowerLossMatrix({
     disk: diskOn(backend), scenarios: only('create-store'), wrapRecovery: recovery.wrap,

@@ -156,7 +156,13 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
     (`pr_nr/NR/instrument-that-lied-about-fsync.md`).
   - Beide LazyFS-Jobs belegen ihre Vollstaendigkeit mit den Testnamen aus
     `tests/expected-skips.json` statt mit einer festen Testzahl. Gemessen im CI-Lauf
-    52249735686 an `63ed80b`.
+    52273791096 auf `main` an `29e5030`.
+  - Nachtrag (Folge von #72): Eine Kontrolle zaehlt nur noch, wenn jeder Schnitt und jeder
+    ausgelassene Sync belegt ist, auch dort, wo nichts auffallen soll. Der zweite Schnitt
+    hat eine eigene Negativkontrolle (Recovery ohne Datei-Sync). Ein Absturzpunkt zaehlt
+    nur, wenn der Absturz dort stattfand. Ist `BROWSER_LAZYFS_BIN` gesetzt, aber nicht
+    lauffaehig, schlagen die Tests fehl statt zu ueberspringen. Aenderungen an
+    `scripts/lib` und `tests/expected-skips.json` starten den Lauf auf `main`.
 - TUF-Mutationsstudie, strengeres Urteil (2026-12-26): Bisher zaehlte jeder fehlschlagende
   Test der ganzen Suite als Fund. Jetzt nennt jeder der 78 Mutanten einen Zeugen, und nur
   eine fehlgeschlagene Zusicherung in diesem Test zaehlt (`scripts/lib/mutation-verdict.js`,
