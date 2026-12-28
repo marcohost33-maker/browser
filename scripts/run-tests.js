@@ -18,6 +18,10 @@
 //          holds for CI on Linux; other platforms cannot run every test, and there
 //          the ledger only says which ones
 //
+// No test uses the network. lib/network-guard.cjs refuses it in every test process and
+// tells this runner, so that a test which expects a failure cannot hide the attempt.
+// tests/loopback-tests.json lists the files that need a server on this machine.
+//
 // Exit codes: 0 complete and green, 1 failed or incomplete, 2 wrong usage or no plan.
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -30,8 +34,11 @@ import { compareExact } from './lib/evidence-set.js';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPORTER = new URL('./lib/test-event-reporter.mjs', import.meta.url).href;
+const GUARD = fileURLToPath(new URL('./lib/network-guard.cjs', import.meta.url));
 const LEDGER = 'tests/expected-skips.json';
 export const LEDGER_SCHEMA = 'browser-tests/expected-skips/v1';
+const LOOPBACK = 'tests/loopback-tests.json';
+export const LOOPBACK_SCHEMA = 'browser-tests/loopback-tests/v1';
 export const EVIDENCE_SCHEMA = 'browser-tests/evidence/v1';
 
 // Everything node:test could be meant to run. Wider than what the suite uses, so that
@@ -56,11 +63,12 @@ export function plannedFiles(root, scopes = ['tests']) {
     .sort();
 }
 
+const keysAre = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value)
+  && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
+
 /** Validate the ledger strictly: an entry nobody can act on is refused. */
 export function readLedger(text) {
   const ledger = JSON.parse(text);
-  const keysAre = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value)
-    && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
   if (!keysAre(ledger, ['schema', 'skips']) || ledger.schema !== LEDGER_SCHEMA || !Array.isArray(ledger.skips)) {
     throw new Error(`${LEDGER}: expected {"schema": "${LEDGER_SCHEMA}", "skips": [...]}`);
   }
@@ -80,6 +88,19 @@ export function readLedger(text) {
 
 const skipKey = (file, test) => JSON.stringify([file, test]);
 
+/** The files that may use the loopback interface, as strictly as the ledger. */
+export function readLoopbackFiles(text) {
+  const list = JSON.parse(text);
+  if (!keysAre(list, ['schema', 'files']) || list.schema !== LOOPBACK_SCHEMA || !Array.isArray(list.files)
+    || list.files.some((entry) => !keysAre(entry, ['file', 'why'])
+      || Object.values(entry).some((value) => typeof value !== 'string' || value.trim() === ''))) {
+    throw new Error(`${LOOPBACK}: expected {"schema": "${LOOPBACK_SCHEMA}", "files": [{"file", "why"}, ...]}`);
+  }
+  const files = list.files.map((entry) => entry.file);
+  if (new Set(files).size !== files.length) throw new Error(`${LOOPBACK}: a file is listed twice`);
+  return files;
+}
+
 // ------------------------------------------------------------------ the evaluation
 
 /**
@@ -88,12 +109,17 @@ const skipKey = (file, test) => JSON.stringify([file, test]);
  * @param {object} input
  * @param {string[]} input.planned repository-relative test files
  * @param {object[]} input.events lines of test-event-reporter.mjs, `file` relative
+ * @param {string[]} [input.known] every test file there is, if the run plans only some
  * @param {object[]} input.skips ledger entries
+ * @param {string[]} input.loopback files that may use the loopback interface
+ * @param {object[]} input.network lines of network-guard.cjs
  * @param {number|null} input.exitCode exit code of node --test, null after a signal
  * @param {boolean} input.ci whether entries with `ci: "runs"` may not be skipped
  * @param {boolean} [input.noSkips] whether no test at all may be skipped
  */
-export function evaluateRun({ planned, events, skips, exitCode, ci, noSkips = false }) {
+export function evaluateRun({
+  planned, known = planned, events, skips, loopback, network, exitCode, ci, noSkips = false,
+}) {
   const problems = [];
   const report = (code, message) => problems.push({ code, message });
   const files = new Map();
@@ -175,11 +201,28 @@ export function evaluateRun({ planned, events, skips, exitCode, ci, noSkips = fa
     perFile.push({ file, tests: counts.tests, passed: counts.passed, skipped: counts.skipped });
   }
 
-  // Ledger entries for files outside this run (a scoped run) are not judged.
+  // Of files outside this run (a scoped run) only their existence is judged.
   const inPlan = new Set(planned);
+  const exists = new Set(known);
   for (const entry of skips) {
-    if (inPlan.has(entry.file) && !observed.has(skipKey(entry.file, entry.test))) {
+    if (!exists.has(entry.file) || (inPlan.has(entry.file) && !observed.has(skipKey(entry.file, entry.test)))) {
       report('SKIP_LISTED_BUT_UNKNOWN', `${entry.file} › ${entry.test} does not exist any more`);
+    }
+  }
+
+  const networkEvents = (kind) => network.filter(({ event }) => event === kind);
+  for (const line of new Set(networkEvents('refused').map(({ file, api, host }) => (
+    `${file ?? 'a process outside any test file'}: ${api} ${host ?? '(local)'}`)))) report('NETWORK_REFUSED', line);
+  const guarded = new Set(networkEvents('loaded').map(({ file }) => file));
+  const usedLoopback = new Set(networkEvents('used').map(({ file }) => file));
+  for (const file of planned) {
+    if (files.has(file) && !guarded.has(file)) report('NETWORK_NOT_GUARDED', `${file} ran without the network guard`);
+  }
+  for (const file of loopback) {
+    if (!exists.has(file)) report('LOOPBACK_LISTED_BUT_UNKNOWN', `${file} does not exist any more`);
+    // With a skipped test the use may be in that one.
+    else if (inPlan.has(file) && !usedLoopback.has(file) && !skipped.some((skip) => skip.file === file)) {
+      report('LOOPBACK_LISTED_BUT_UNUSED', `${file} ran completely and opened no socket`);
     }
   }
   if (totals.length === 1 && totals[0].counts.tests !== counted) {
@@ -203,14 +246,15 @@ export function evaluateRun({ planned, events, skips, exitCode, ci, noSkips = fa
 
 // ------------------------------------------------------------------ running
 
+const readLines = (file) => (existsSync(file)
+  ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  : []);
+
 function readEvents(file, root) {
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => {
-    const event = JSON.parse(line);
-    return event.file === null
+  return readLines(file).map((event) => (
+    event.file === null
       ? event
-      : { ...event, file: path.relative(root, event.file).split(path.sep).join('/') };
-  });
+      : { ...event, file: path.relative(root, event.file).split(path.sep).join('/') }));
 }
 
 /** Whether entries with `ci: "runs"` have to run here. */
@@ -219,13 +263,20 @@ export const isReferenceRun = (env, platform) => env.CI === 'true' && platform =
 /** Run the planned files below `scopes` in `root` and evaluate the run. */
 export async function runSuite({ root, scopes, noSkips, ci = isReferenceRun(process.env, process.platform), stdio = 'inherit' }) {
   const planned = plannedFiles(root, scopes);
-  const ledgerFile = path.join(root, LEDGER);
-  const skips = readLedger(readFileSync(ledgerFile, 'utf8'));
+  const known = [...new Set([...planned, ...plannedFiles(root)])];
+  const skips = readLedger(readFileSync(path.join(root, LEDGER), 'utf8'));
+  const loopback = readLoopbackFiles(readFileSync(path.join(root, LOOPBACK), 'utf8'));
   const directory = mkdtempSync(path.join(tmpdir(), 'browser-tests-'));
   const eventFile = path.join(directory, 'events.jsonl');
-  const env = { ...process.env };
-  // Set by a surrounding `node --test`; the child would then report to that one.
+  const networkFile = path.join(directory, 'network.jsonl');
+  const env = {
+    ...process.env,
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require=${JSON.stringify(GUARD)}`].filter(Boolean).join(' '),
+    BROWSER_TESTS_NETWORK: JSON.stringify({ log: networkFile, loopback }),
+  };
+  // Set by a surrounding run; the child would then report to that one.
   delete env.NODE_TEST_CONTEXT;
+  delete env.BROWSER_TESTS_NETWORK_FILE;
   try {
     // Only what the naming convention covers is started. Anything else in the plan
     // is then reported as not run, which is the point.
@@ -240,7 +291,9 @@ export async function runSuite({ root, scopes, noSkips, ci = isReferenceRun(proc
       child.once('error', reject);
       child.once('close', resolve);
     });
-    return evaluateRun({ planned, events: readEvents(eventFile, root), skips, exitCode, ci, noSkips });
+    return evaluateRun({
+      planned, known, events: readEvents(eventFile, root), skips, loopback, network: readLines(networkFile), exitCode, ci, noSkips,
+    });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -1,0 +1,25 @@
+{
+  "schema": "browser-tests/loopback-tests/v1",
+  "files": [
+    {
+      "file": "tests/e2e/browser-egress.e2e.test.js",
+      "why": "serves the page to a real browser and counts who contacts the foreign endpoints"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
+      "why": "serves the page to a real browser and counts who contacts the foreign endpoints"
+    },
+    {
+      "file": "tests/security/header-override-regression.test.js",
+      "why": "reads the headers a real HTTP server sends"
+    },
+    {
+      "file": "tests/security/headers-served.test.js",
+      "why": "reads the headers a real HTTP server sends"
+    },
+    {
+      "file": "tests/tuf/tuf-client-cli.test.js",
+      "why": "shows on a real redirect that the client does not follow it"
+    }
+  ]
+}
