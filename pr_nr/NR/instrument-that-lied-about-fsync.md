@@ -29,6 +29,9 @@ Superuser.
 
 - Nur das LazyFS-Programm bekommt `CAP_DAC_OVERRIDE` (`setcap`). Die Tests laufen weiter
   ohne Sonderrechte, und der Store bleibt, wie er ist.
+- Das Recht hat eine Nebenwirkung: LazyFS haette damit auch Schreibzugriffe durchgelassen,
+  die ein Dateimodus verbietet. Deshalb prueft jetzt der Kernel die Modi
+  (`default_permissions`), und die Kalibrierung verlangt die Ablehnung.
 - Die Kalibrierung prueft beide Modi des Stores (`0600`, `0444`), je gesynct und
   ungesynct, ueber zwei Hardlinks.
 

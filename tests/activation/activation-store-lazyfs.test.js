@@ -143,6 +143,10 @@ test('LazyFS calibration: hard links and read-only files keep what was synced an
     '600-unsynced.second': '0 bytes',
   });
   assert.equal((await stat(join(directory, '600-synced.second'))).nlink, 2);
+  // LazyFS itself may write any file (CAP_DAC_OVERRIDE), its users may not. A superuser may.
+  if (process.getuid() !== 0) {
+    await assert.rejects(open(join(directory, '444-synced.first'), 'r+'), { code: 'EACCES' });
+  }
 }));
 
 test('power loss on LazyFS at every crash point, and again after recovery, leaves the store in the old or the new state', {

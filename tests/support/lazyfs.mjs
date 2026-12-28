@@ -17,7 +17,8 @@
 //   - a hard link shares the cached data of its file, through the inode number;
 //   - fsync opens the file again by its path, for writing, and ignores a failure. For a
 //     read-only file of an unprivileged user it then reports success and writes nothing,
-//     so the build action gives the binary (not the tests) CAP_DAC_OVERRIDE.
+//     so the build action gives the binary (not the tests) CAP_DAC_OVERRIDE. The mount
+//     has default_permissions, so that the kernel still refuses what a mode forbids.
 //
 // Commands go to the faults FIFO, one per write, newline-terminated (LazyFS reads at
 // most 255 bytes per command). LazyFS opens the completion FIFO once, for writing,
@@ -157,7 +158,8 @@ export async function mountLazyFs({ prefix = 'browser-lazyfs-' } = {}) {
   // -s: one FUSE thread, so the operations of a run are served in order.
   const child = spawn(
     LAZYFS_BIN,
-    [root, '--config-path', 'config.toml', '-o', 'modules=subdir', '-o', `subdir=${backing}`, '-s', '-f'],
+    [root, '--config-path', 'config.toml', '-o', 'modules=subdir', '-o', `subdir=${backing}`,
+      '-o', 'default_permissions', '-s', '-f'],
     { cwd: control, stdio: ['ignore', consoleFd, consoleFd] },
   );
   closeSync(consoleFd);
