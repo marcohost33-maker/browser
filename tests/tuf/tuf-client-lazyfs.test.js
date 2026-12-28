@@ -41,6 +41,7 @@ import test from 'node:test';
 import { MATRIX_SKIP, scenarios, writeReport } from './crash-matrix-support.mjs';
 import {
   canarySize,
+  describeProvenance,
   LAZYFS_REQUIRED,
   lazyfsUnavailable,
   mountLazyFs,
@@ -126,9 +127,7 @@ test('LazyFS calibration: unsynced data is lost, synced data survives, renames a
     assert.equal(await canarySize(join(dir, 'second.canary')), 0);
     assert.equal(backend.clears, 2);
     const ran = provenance(backend);
-    // In the log as well: the evidence artifact is not the only record of what ran.
-    t.diagnostic(`LazyFS ${ran.lazyfsCommit ?? '(no provenance)'} (binary ${ran.lazyfsBinarySha256?.slice(0, 16)}), `
-      + `backing ${ran.backingFilesystem.name} ${ran.backingFilesystem.magic}, kernel ${ran.kernel}, ${ran.fusermount}`);
+    t.diagnostic(describeProvenance(ran));
     await writeReport('lazyfs-calibration', { ...ran, clears: backend.clears });
   } finally {
     await backend.unmount();

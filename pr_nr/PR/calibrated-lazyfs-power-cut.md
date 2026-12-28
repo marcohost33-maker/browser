@@ -1,7 +1,7 @@
 # PR: Gemessener Stromausfall auf LazyFS, kalibriert und mit Kontrollen
 
 - **Datum:** 2026-12-26 (PR #70)
-- **Ort:** `tests/tuf/tuf-client-lazyfs.test.js`, `tests/tuf/lazyfs-support.mjs`,
+- **Ort:** `tests/tuf/tuf-client-lazyfs.test.js`, `tests/support/lazyfs.mjs`,
   `scripts/build-lazyfs.mjs`, `.github/workflows/power-loss-lazyfs.yml`
 
 ## Was funktioniert hat
@@ -33,9 +33,9 @@ festnagelt:
 - **Blinder Fleck als Test:** Ein fehlender Verzeichnis-`fsync` bleibt fuer LazyFS
   unsichtbar, weil Metadaten direkt durchgereicht werden. Aendert sich das, sagt
   es der Test, und die Doku muss nachziehen.
-- **Kein stiller Skip:** Im CI ist ein Skip ein Fehler, die Testzahl ist gepinnt
-  und per Governance-Test an die Datei gebunden. Die Evidenz haengt ueber den
-  SHA-256 des Binaries am Build.
+- **Kein stiller Skip:** Im CI ist ein Skip ein Fehler, und die gelaufenen Tests
+  werden mit den Namen in `tests/expected-skips.json` verglichen (bis 2026-12-28 mit
+  einer festen Zahl). Die Evidenz haengt ueber den SHA-256 des Binaries am Build.
 
 Aus Schwesterprojekten uebernommen (destilliert):
 
@@ -44,6 +44,16 @@ Aus Schwesterprojekten uebernommen (destilliert):
   Standardkonfiguration;
 - CMake-Policy-Floor fuer toml11 unter CMake 4;
 - Kanarienvogel je Fall.
+
+## Nachtrag (2026-12-28): derselbe Aufbau fuer den Activation-Store
+
+347 Absturzpunkte, je ein Schnitt vor und nach der Recovery (PR #72). Zwei Dinge kamen
+dazu:
+
+- **Eine Luege je Barriere statt einer fuer alle.** Mit allen Syncs zugleich verdeckt die
+  leere Sperrdatei jeden anderen Schaden. Getrennt zeigt jede Luege ihre eigene Stelle.
+- **Die Stellen kommen aus der Spur.** Der Test rechnet aus dem Ablauf aus, an welchen
+  Punkten eine Luege auffallen muss, und verlangt genau diese.
 
 ## Grenze
 

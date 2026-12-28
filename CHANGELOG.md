@@ -142,6 +142,21 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Security
 
+- Activation-Store, gemessener Stromausfall (2026-12-28, PR #72): Bisher war der
+  Stromausfall fuer den Store nur modelliert, und ein echter Prozess-Absturz verliert
+  nichts. Jetzt folgt auf jeden der 347 Absturzpunkte ein Schnitt auf LazyFS, der alle
+  ungesyncten Bytes verwirft, und nach der Recovery ein zweiter: 347/347 konsistent.
+  Drei Luegen (Sync von Sperre, Objekt oder Commit quittiert, nicht ausgefuehrt) fallen
+  genau an den Punkten auf, die aus der Spur folgen: 58, 4 und 1 von 67. Der Store-Code
+  ist unveraendert.
+  - Befund im Messgeraet: LazyFS oeffnet eine Datei beim `fsync` erneut ueber ihren Pfad
+    zum Schreiben und uebergeht einen Fehler. Bei den schreibgeschuetzten Objekten des
+    Stores meldete es ohne Sonderrechte Erfolg und schrieb nichts. Die Kalibrierung fand
+    das im ersten Lauf; jetzt hat nur das LazyFS-Programm `CAP_DAC_OVERRIDE`
+    (`pr_nr/NR/instrument-that-lied-about-fsync.md`).
+  - Beide LazyFS-Jobs belegen ihre Vollstaendigkeit mit den Testnamen aus
+    `tests/expected-skips.json` statt mit einer festen Testzahl. Gemessen im CI-Lauf
+    52249735686 an `63ed80b`.
 - TUF-Mutationsstudie, strengeres Urteil (2026-12-26): Bisher zaehlte jeder fehlschlagende
   Test der ganzen Suite als Fund. Jetzt nennt jeder der 78 Mutanten einen Zeugen, und nur
   eine fehlgeschlagene Zusicherung in diesem Test zaehlt (`scripts/lib/mutation-verdict.js`,

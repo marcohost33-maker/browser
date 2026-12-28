@@ -11,6 +11,7 @@ Ablage: `pr_nr/PR/<slug>.md` bzw. `pr_nr/NR/<slug>.md`.
 
 | Datum | Typ | Slug | Kurz | Root-Cause / Nutzen |
 |-------|-----|------|------|---------------------|
+| 2026-12-28 | NR | [`instrument-that-lied-about-fsync`](NR/instrument-that-lied-about-fsync.md) | LazyFS meldete `fsync` bei schreibgeschuetzten Dateien als Erfolg und schrieb nichts; der Store sah fehlerhaft aus | Zur Last gehoeren auch Modus und Konto, nicht nur die Aufrufe; Kalibrierung vor Urteil, und fuer jeden neuen Pruefling erweitert |
 | 2026-12-26 | PR | [`calibrated-lazyfs-power-cut`](PR/calibrated-lazyfs-power-cut.md) | Datenhaelfte des Stromausfalls auf LazyFS gemessen (CI, gepinnter Build): 86/86 Schnitte, K1-K6, Negativkontrolle exakt ab dem ersten Rename | Gruen kann nicht leer sein: Kalibrierung, Kanarienvogel und Byte-Vergleich je Schnitt, Luege mit identischer Schrittfolge, Null-Backend, blinder Fleck als Test |
 | 2026-12-26 | PR | [`io-errors-not-only-crashes`](PR/io-errors-not-only-crashes.md) | ENOSPC/EIO an jedem Refresh-Schritt, Prozess lebt weiter: I1-I3 plus K1-K5, 83 Punkte | Sieht eine Fehlerklasse, die kein Kill und kein Schnitt erreicht; zwei Mutanten (fsyncgate, verschluckter Verzeichnis-fsync) nur so toetbar |
 | 2026-12-26 | NR | [`pin-proven-elsewhere-not-for-this-workload`](NR/pin-proven-elsewhere-not-for-this-workload.md) | Beinahe-Fehler: der anderswo bewaehrte LazyFS-Pin haette per `readdir` jede Datei auf 0 Byte gesetzt | "Bewaehrt" galt fuer eine andere Last; Upstream-Log gegen die eigenen Systemaufrufe lesen, Grund des Pins neben den Pin |

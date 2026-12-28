@@ -33,6 +33,7 @@ import { runPowerLossMatrix, SCENARIOS } from '../../spike/activation-store/harn
 import { createLyingIo } from '../../spike/activation-store/harness/fault-injection.js';
 import {
   cutPower,
+  describeProvenance,
   durableCopy,
   LAZYFS_REQUIRED,
   lazyfsUnavailable,
@@ -150,7 +151,9 @@ test('power loss on LazyFS at every crash point, and again after recovery, leave
 }, (t) => onLazyFs(async (backend) => {
   const results = await runPowerLossMatrix({ disk: diskOn(backend) });
   assert.deepEqual(results.map(({ scenario }) => scenario), SCENARIOS.map(({ name }) => name));
-  await writeEvidence('activation-store-matrix', { ...provenance(backend), results });
+  const ran = provenance(backend);
+  t.diagnostic(describeProvenance(ran));
+  await writeEvidence('activation-store-matrix', { ...ran, results });
   let points = 0;
   for (const { scenario, trace, rows } of results) {
     assert.equal(rows.length, trace.length + 1, `${scenario}: every crash point was cut`);

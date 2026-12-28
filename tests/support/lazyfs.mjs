@@ -308,3 +308,8 @@ export function provenance(backend) {
     lazyfsBinarySha256: binarySha256,
   };
 }
+
+/** The same in one line for the log, so that the evidence artifact is not the only record. */
+export const describeProvenance = (ran) => `LazyFS ${ran.lazyfsCommit ?? '(no provenance)'} `
+  + `(binary ${ran.lazyfsBinarySha256?.slice(0, 16)}), backing ${ran.backingFilesystem.name} `
+  + `${ran.backingFilesystem.magic}, kernel ${ran.kernel}, ${ran.fusermount}, uid ${process.getuid?.()}`;
