@@ -33,6 +33,42 @@ test('the build script refuses a call without exactly one work directory', () =>
   assert.equal(main(['a', 'b']), 2);
 });
 
+/** `file` and what it imports or loads relative to itself, transitively. */
+async function sourcesOf(file, seen = new Set()) {
+  if (seen.has(file)) return seen;
+  seen.add(file);
+  if (!/\.m?js$/.test(file)) return seen;
+  const source = await readFile(path.join(repositoryRoot, file), 'utf8');
+  for (const [, target] of source.matchAll(/(?:\bfrom|\bimport|\bimport\(|\bnew URL\()\s*'(\.[^']*\.[a-z]+)'/g)) {
+    await sourcesOf(path.posix.join(path.posix.dirname(file), target), seen);
+  }
+  return seen;
+}
+
+/** The files no path filter names. Knows exact paths and `directory/**`, nothing else. */
+function unwatched(filters, files) {
+  for (const filter of filters) assert.match(filter, /^[^*?[\]!+]+(?:\/\*\*)?$/, `path filter ${filter}`);
+  return files.filter((file) => !filters.some((filter) => (filter.endsWith('/**')
+    ? file.startsWith(filter.slice(0, -2))
+    : file === filter)));
+}
+
+test('a push to main runs the lane whenever something it measures or judges with has changed', async () => {
+  const { on } = readWorkflow(await readFile(WORKFLOW, 'utf8'), WORKFLOW);
+  const sources = new Set();
+  for (const file of [...Object.values(FILES), 'scripts/run-tests.js', 'scripts/build-lazyfs.mjs']) {
+    await sourcesOf(file, sources);
+  }
+  // The reading above found the helpers, not only the files it started from.
+  for (const file of ['scripts/lib/evidence-set.js', 'scripts/lib/test-event-reporter.mjs', 'tests/support/lazyfs.mjs',
+    'tests/tuf/process-kill-worker.mjs', 'spike/activation-store/activation-store.js']) {
+    assert.ok(sources.has(file), `${file} not found among the sources`);
+  }
+  const judged = [...sources, 'tests/expected-skips.json', '.github/workflows/power-loss-lazyfs.yml', `${ACTION}/action.yml`];
+  assert.deepEqual(unwatched(on.push.paths, judged), []);
+  assert.deepEqual(unwatched(['a/**', 'b.js'], ['a/x/y.js', 'b.js', 'ab.js', 'c/b.js']), ['ab.js', 'c/b.js']);
+});
+
 test('each job builds LazyFS with the script, requires it, and lets no test of its file be skipped or missing', async () => {
   const { jobs } = readWorkflow(await readFile(WORKFLOW, 'utf8'), WORKFLOW);
   const ledger = JSON.parse(await readFile(path.join(repositoryRoot, 'tests', 'expected-skips.json'), 'utf8'));

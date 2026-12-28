@@ -14,15 +14,20 @@
 //                  0444 (the calibration of the TUF test does the rest);
 //   three lies     the sync of lock, object or commit files acknowledged but not
 //                  performed: each is caught exactly at the crash points at which such a
-//                  file has its public name and no other sync covers it;
-//   null backend   without lost data the same lie goes unseen.
+//                  file has its public name and no other sync covers it. Each control
+//                  also proves its cuts and that the syncs really were left out;
+//   recovery lie   the same for the first recovery, which only the second cut can expose.
+//                  Of what recovery writes, only the marker of a new store outlives it
+//                  (its lock is gone by then), so this control runs on create-store;
+//   null backend   without lost data the same lies go unseen.
 //
 // Not measured: directory syncs. LazyFS never takes back a name, so a missing one is
 // invisible here; the models cover that half, and the blind-spot test of the TUF client
 // (tests/tuf/tuf-client-lazyfs.test.js) would notice if LazyFS changed.
 //
 // Without LazyFS the tests skip; with BROWSER_REQUIRE_LAZYFS=1
-// (.github/workflows/power-loss-lazyfs.yml) they fail instead. Evidence goes to
+// (.github/workflows/power-loss-lazyfs.yml) or a BROWSER_LAZYFS_BIN they fail instead
+// (lazyfsGate in ../support/power-loss-evidence.mjs). Evidence goes to
 // BROWSER_LAZYFS_EVIDENCE when it is set.
 import assert from 'node:assert/strict';
 import { link, mkdir, open, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
@@ -35,15 +40,14 @@ import {
   cutPower,
   describeProvenance,
   durableCopy,
-  LAZYFS_REQUIRED,
   lazyfsUnavailable,
   mountLazyFs,
   nullBackend,
   provenance,
 } from '../support/lazyfs.mjs';
+import { cutProblems, lazyfsGate, reachedSyncs } from '../support/power-loss-evidence.mjs';
 
-const UNAVAILABLE = lazyfsUnavailable();
-const LAZYFS_SKIP = !LAZYFS_REQUIRED && UNAVAILABLE;
+const { skip: LAZYFS_SKIP, refusal: REFUSAL } = lazyfsGate(process.env, lazyfsUnavailable());
 
 const isCommit = ({ kind, path }) => kind === 'rename' && path.endsWith('/state/CURRENT');
 const LIES = [
@@ -71,8 +75,19 @@ const LIES = [
   },
 ];
 
-const lying = (lie) => (io) => createLyingIo(io, { skipFileSync: (path) => lie.unsynced.test(path) });
-const update = SCENARIOS.filter(({ name }) => name === 'update');
+// An io that acknowledges the file syncs `unsynced` names without performing them, and
+// how many it left out.
+function lying(unsynced) {
+  const lie = { skipped: 0 };
+  lie.wrap = (io) => createLyingIo(io, {
+    skipFileSync: (path) => unsynced.test(path),
+    onSkip: () => { lie.skipped += 1; },
+  });
+  return lie;
+}
+const ANY_FILE = /^/;
+const only = (scenario) => SCENARIOS.filter(({ name }) => name === scenario);
+const markerPublished = (done) => done.some(({ kind, path }) => kind === 'rename' && path.endsWith('/STORE'));
 
 const diskOn = (backend) => ({
   root: backend.root,
@@ -90,7 +105,7 @@ async function withBackend(start, run) {
 }
 
 function onLazyFs(run) {
-  assert.equal(UNAVAILABLE, null, `BROWSER_REQUIRE_LAZYFS=1, but ${UNAVAILABLE}`);
+  assert.equal(REFUSAL, null);
   return withBackend(mountLazyFs, run);
 }
 
@@ -160,12 +175,11 @@ test('power loss on LazyFS at every crash point, and again after recovery, leave
   await writeEvidence('activation-store-matrix', { ...ran, results });
   let points = 0;
   for (const { scenario, trace, rows } of results) {
-    assert.equal(rows.length, trace.length + 1, `${scenario}: every crash point was cut`);
-    for (const { crashAt, cuts, violations } of rows) {
-      const point = `${scenario} ${crashAt} (${at(trace, crashAt)})`;
-      assert.deepEqual(violations, [], point);
-      assert.deepEqual(cuts, [true, true], `${point}: a cut lost no unsynced data`);
+    for (const { crashAt, violations } of rows) {
+      assert.deepEqual(violations, [], `${scenario} ${crashAt} (${at(trace, crashAt)})`);
     }
+    // The backend counts the cuts of all scenarios; the total is checked below.
+    assert.deepEqual(cutProblems({ trace, rows }, { clears: 2 * rows.length, bothCuts: true }), [], scenario);
     const count = (state) => rows.filter((row) => row.state === state).length;
     t.diagnostic(`${scenario}: ${rows.length} points, old ${count('old')}, new ${count('new')}`);
     points += rows.length;
@@ -179,8 +193,11 @@ for (const lie of LIES) {
     skip: LAZYFS_SKIP,
     timeout: 300_000,
   }, (t) => onLazyFs(async (backend) => {
-    const [{ trace, rows }] = await runPowerLossMatrix({ disk: diskOn(backend), scenarios: update, wrap: lying(lie) });
+    const liar = lying(lie.unsynced);
+    const [{ trace, rows }] = await runPowerLossMatrix({ disk: diskOn(backend), scenarios: only('update'), wrap: liar.wrap });
     await writeEvidence(`activation-store-unsynced-${lie.name}`, { ...provenance(backend), trace, rows });
+    assert.deepEqual(cutProblems({ trace, rows }, { clears: backend.clears }), []);
+    assert.equal(liar.skipped, reachedSyncs({ trace, rows }, (path) => lie.unsynced.test(path)));
     const caught = rows.filter(({ violations }) => violations.length > 0);
     t.diagnostic(`${caught.length} of ${rows.length} crash points caught`);
     assert.ok(caught.length > 0 && caught.length < rows.length);
@@ -192,17 +209,45 @@ for (const lie of LIES) {
   }));
 }
 
+test('negative control on LazyFS: a recovery whose file syncs are not performed is caught by the second cut, exactly where it writes the marker', {
+  skip: LAZYFS_SKIP,
+  timeout: 120_000,
+}, (t) => onLazyFs(async (backend) => {
+  const liar = lying(ANY_FILE);
+  const [{ trace, rows }] = await runPowerLossMatrix({
+    disk: diskOn(backend), scenarios: only('create-store'), wrapRecovery: liar.wrap,
+  });
+  await writeEvidence('activation-store-unsynced-recovery', { ...provenance(backend), trace, rows });
+  // Both cuts at every point: the first one and the first recovery found nothing wrong.
+  assert.deepEqual(cutProblems({ trace, rows }, { clears: backend.clears, bothCuts: true }), []);
+  assert.ok(liar.skipped > 0, 'the recovery left out no sync');
+  const caught = rows.filter(({ violations }) => violations.length > 0);
+  t.diagnostic(`${caught.length} of ${rows.length} crash points caught`);
+  assert.ok(caught.length > 0 && caught.length < rows.length);
+  for (const { crashAt, violations } of rows) {
+    const point = `${crashAt} (${at(trace, crashAt)}): ${JSON.stringify(violations)}`;
+    if (markerPublished(trace.slice(0, crashAt - 1))) assert.deepEqual(violations, [], point);
+    else assert.ok(violations.includes('recovered-state-lost'), point);
+  }
+}));
+
 test('without lost data the same unperformed syncs go unseen: the detection comes from the cut, not from the harness', {
   skip: process.platform === 'win32' ? 'the power cut is emulated for POSIX only' : false,
   timeout: 120_000,
 }, () => withBackend(nullBackend, async (backend) => {
-  const [{ trace, rows }] = await runPowerLossMatrix({
-    disk: diskOn(backend),
-    scenarios: update,
-    wrap: (io) => createLyingIo(io, { skipFileSync: () => true }),
+  const operation = lying(ANY_FILE);
+  const recovery = lying(ANY_FILE);
+  const [updated] = await runPowerLossMatrix({ disk: diskOn(backend), scenarios: only('update'), wrap: operation.wrap });
+  const [created] = await runPowerLossMatrix({
+    disk: diskOn(backend), scenarios: only('create-store'), wrapRecovery: recovery.wrap,
   });
-  assert.equal(rows.length, trace.length + 1);
-  for (const { crashAt, cuts, violations } of rows) {
-    assert.deepEqual({ cuts, violations }, { cuts: [false, false], violations: [] }, `${crashAt} (${at(trace, crashAt)})`);
+  // Unseen means something only if the syncs were left out.
+  assert.equal(operation.skipped, reachedSyncs(updated, () => true));
+  assert.ok(operation.skipped > 0 && recovery.skipped > 0, 'no sync was left out');
+  for (const { scenario, trace, rows } of [updated, created]) {
+    assert.equal(rows.length, trace.length + 1, scenario);
+    for (const { crashAt, cuts, violations } of rows) {
+      assert.deepEqual({ cuts, violations }, { cuts: [false, false], violations: [] }, `${scenario} ${crashAt} (${at(trace, crashAt)})`);
+    }
   }
 }));

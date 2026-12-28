@@ -26,8 +26,9 @@
 // are lost.
 //
 // Environment:
-//   BROWSER_LAZYFS_BIN      the built lazyfs binary
-//   BROWSER_REQUIRE_LAZYFS  "1": LazyFS missing is a failure, not a skip (CI)
+//   BROWSER_LAZYFS_BIN      the built lazyfs binary. Naming one asks for the measurement:
+//                           if it cannot run, the tests fail instead of skipping
+//   BROWSER_REQUIRE_LAZYFS  "1": the same without a binary (CI)
 //   BROWSER_LAZYFS_PROVENANCE  provenance.json of that build, for the evidence
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -40,7 +41,6 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export const LAZYFS_BIN = process.env.BROWSER_LAZYFS_BIN ?? '';
-export const LAZYFS_REQUIRED = process.env.BROWSER_REQUIRE_LAZYFS === '1';
 const MOUNT_TIMEOUT_MS = 30_000;
 const COMMAND_TIMEOUT_MS = 30_000;
 

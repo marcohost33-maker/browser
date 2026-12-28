@@ -20,7 +20,7 @@
 // its kill point, but acknowledges the sync without performing it. The step
 // sequence is unchanged, so the drift guard still passes; only the durability
 // barrier is gone. A process kill cannot see that (the page cache survives); a
-// matrix that loses unsynced data must.
+// matrix that loses unsynced data must. Each sync left out is logged as `lied`.
 //
 // `spec.failAt = k` with `spec.failCode` (tuf-client-io-error.test.js): step k
 // fails with that error code instead of running, the way a full disk (ENOSPC) or a
@@ -163,7 +163,10 @@ function instrument({ killAt, log }) {
         recordOp({ op: 'write', name: exact, data: Buffer.from(data).toString('base64') });
       });
       handle.sync = around(`fsync ${name}`, async () => {
-        if (spec.lie?.fileSync === true) return;
+        if (spec.lie?.fileSync === true) {
+          appendFileSync(log, `${JSON.stringify({ lied: `fsync ${name}` })}\n`);
+          return;
+        }
         await sync();
         recordOp({ op: 'fsync', name: exact });
       });
@@ -173,7 +176,10 @@ function instrument({ killAt, log }) {
     if (flags === 'r' && lstatSync(path).isDirectory()) {
       const sync = handle.sync.bind(handle);
       handle.sync = around(`fsync-dir ${stepName(path)}`, async () => {
-        if (spec.lie?.directorySync === true) return;
+        if (spec.lie?.directorySync === true) {
+          appendFileSync(log, `${JSON.stringify({ lied: `fsync-dir ${stepName(path)}` })}\n`);
+          return;
+        }
         await sync();
         recordOp({ op: 'fsync-dir', name: inMetadata(path) });
       });

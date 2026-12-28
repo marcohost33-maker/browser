@@ -203,6 +203,7 @@ export async function traceRefresh(base, sourceDir, name, bundle, { withOps = fa
 /**
  * Kill a refresh of `metadataDir` before step `killAt` (or after the last). `lie`
  * acknowledges file or directory syncs without performing them (see the worker).
+ * Returns the worker's log.
  */
 export async function killRefresh(base, metadataDir, tag, bundle, killAt, steps, { lie } = {}) {
   const log = join(base, `${tag}.log`);
@@ -219,6 +220,7 @@ export async function killRefresh(base, metadataDir, tag, bundle, killAt, steps,
     steps.slice(0, Math.min(killAt, steps.length)),
     `${tag}: the killed run must follow the traced sequence`,
   );
+  return lines;
 }
 
 /**
