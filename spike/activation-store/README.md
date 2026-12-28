@@ -214,8 +214,10 @@ repeat the operation (`runPowerLossMatrix` in `harness/crash-matrix.js`).
 Every cut has to prove itself, in the matrix and in the controls, with a file that was
 not synced and has to be empty afterwards. A control also has to show that the syncs
 were left out. Of what a recovery writes, only the marker of a new store outlives it, so
-the recovery control needs no other scenario. An empty lock names no owner, so nobody may break it: without its sync, one
-power loss would lock the store until somebody removes the file by hand.
+the recovery control needs no other scenario.
+
+An empty lock names no owner, so nobody may break it: without its sync, one power loss
+would lock the store until somebody removes the file by hand.
 
 This is the data half of a power loss. LazyFS never takes back a create, link, rename or
 unlink, so a missing directory `fsync` stays with the models above. It runs in CI only
