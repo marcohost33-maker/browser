@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// build-lazyfs — build LazyFS for the power-loss lane (tests/tuf/tuf-client-lazyfs.test.js)
-// from pinned commits, without any download the pins do not cover.
+// build-lazyfs — build LazyFS for the power-loss lane (power-loss-lazyfs.yml) from pinned
+// commits, without any download the pins do not cover.
 //
 //   node scripts/build-lazyfs.mjs <workdir>
 //

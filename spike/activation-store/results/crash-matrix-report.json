@@ -3,8 +3,8 @@
   "sources": {
     "activation-store.js": "1021a228102226b01fdb6b25ac343f6d2ad5a988af5d95eded7d3e32c9f6af21",
     "node-io.js": "05c5ba003faec8187cfa3e8b947aad9d7887242bb96c1cad3ae56fb733edda26",
-    "harness/crash-matrix.js": "d87ac1c3b7199377dec17a7347723434c3849a02c9fd7cd5c6ef38be9eab3bd1",
-    "harness/fault-injection.js": "54b9c73032a22b564a75ea100eae848ffb0f20d70453ba310f2c9cf06b3bc8b2",
+    "harness/crash-matrix.js": "4899784913b7a5d657895f71f55a64bd88a11c5f154099ed427967d13950a1dc",
+    "harness/fault-injection.js": "c35a84a86adfbaf464720c7bb142350874fb501ed4889e0ef2d7d0cc07271e43",
     "harness/model-fs.js": "44728b5dbfd077f42d7de5e3da7cbf2f4aa5f70e6c0f623fe8222a3ac498b278"
   },
   "config": {

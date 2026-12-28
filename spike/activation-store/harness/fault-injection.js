@@ -106,7 +106,7 @@ export function createCrashingIo(io, { crashAt = Number.POSITIVE_INFINITY, crash
 }
 
 export function createLyingIo(io, {
-  skipFileSync = false,
+  skipFileSync = () => false,
   skipDirectorySync = () => false,
   skipPublishedSync = () => false,
 } = {}) {
@@ -122,7 +122,7 @@ export function createLyingIo(io, {
     },
     async createExclusive(path, mode) {
       const handle = await io.createExclusive(path, mode);
-      if (!skipFileSync) return handle;
+      if (!skipFileSync(path)) return handle;
       return {
         write: (bytes) => handle.write(bytes),
         async sync() {},

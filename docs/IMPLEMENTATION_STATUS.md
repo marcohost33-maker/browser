@@ -229,6 +229,10 @@ capability approval, secure updates, safe extraction or runtime isolation.
   in three platform variants (POSIX, NTFS journal hypothesis, no barrier):
   67,188/67,188 crash cases consistent, 0 durability violations, 4/4 negative
   controls detected, 347/347 real-filesystem process crashes on Linux;
+- power loss measured for file contents on LazyFS (2026-12-28, CI only,
+  `power-loss-lazyfs`): 347/347 crash points survive a cut before and after recovery;
+  three controls with an unperformed sync (lock, object, commit) are caught exactly at
+  the points that follow from the trace. Directory entries stay modelled;
 - 41/41 control mutations killed on an assertion of the test they name, five of them
   barriers that are moved instead of removed; evidence report bound to exact source
   digests;
@@ -259,8 +263,9 @@ user has tried it. See `spike/consent-surface/README.md`.
   power-loss drill;
 - production TUF client/repository, delegations, an externally anchored monotonic
   backstop for the trusted state, revocation operations or atomic offline update
-  activation; measured power-loss evidence for the TUF client (modelled only; a
-  device that lies about flushes is outside every model);
+  activation; power-loss evidence for directory entries, for both spikes (modelled only;
+  file contents are measured on LazyFS; a device that lies about flushes is outside every
+  model);
 - publisher admission, namespace ownership and capability approval engine;
 - per-application process, profile, storage and permission isolation;
 - OS-enforced null-egress and independent process-tree/network observation;

@@ -194,6 +194,31 @@ Linux filesystem (ext4, Node adapter) recovered consistently; that run is
 host-dependent and therefore printed by `--real-fs`, not committed. The
 `activation-store-ci` workflow repeats it on Windows and macOS.
 
+### Measured power loss
+
+A killed process leaves what it wrote in the page cache, so a missing file `fsync` is
+invisible to the process crashes above. `tests/activation/activation-store-lazyfs.test.js`
+measures it on LazyFS, a FUSE filesystem that drops every unsynced byte on command. At
+each of the 347 crash points: crash, cut the power, recover, cut again, recover again,
+repeat the operation (`runPowerLossMatrix` in `harness/crash-matrix.js`).
+
+| Matrix | Crash points | Result |
+|---|---:|---|
+| Ten scenarios, every barrier in place | 347 (694 cuts) | 347 consistent; no cut changed what a reader could see before it |
+| Sync of the lock file acknowledged, not performed (update) | 67 | caught at the 58 points at which the lock is held, at no other |
+| The same for object files | 67 | caught at the 4 points after the commit rename, at no other |
+| The same for the commit record | 67 | caught at the 1 point between its rename and the sync under the new name |
+| All three on a plain directory, which loses nothing | 67 | not seen: the detection comes from lost data |
+
+Every cut had to prove itself with a file that was not synced and had to be empty
+afterwards. An empty lock names no owner, so nobody may break it: without its sync, one
+power loss would lock the store until somebody removes the file by hand.
+
+This is the data half of a power loss. LazyFS never takes back a create, link, rename or
+unlink, so a missing directory `fsync` stays with the models above. It runs in CI only
+(`power-loss-lazyfs`, job `Activation-store power-loss matrix on LazyFS`; numbers from
+run 52249735686 at `63ed80b`, 2026-12-28, 72 s for the whole file).
+
 ### Negative controls
 
 A matrix that cannot fail proves nothing. Each control silently drops fsync calls; the
@@ -370,9 +395,10 @@ negative results 8 and 9 below.
   reaches disk). Both halves are an **unverified hypothesis** until a Windows
   power-loss run exists. The `no-barrier` variant drops the second half and claims
   nothing beyond consistency, so the matrix is honest about what it cannot know.
-- No real power loss was executed. A block-level replay (for example `dm-log-writes`)
-  on Linux and a hard VM reset on Windows are open gates; hosted CI runners cannot
-  do either.
+- Power loss is measured for file contents (LazyFS, Linux) and modelled for directory
+  entries. No real power loss was executed. A block-level replay (for example
+  `dm-log-writes`) on Linux and a hard VM reset on Windows are open gates; hosted CI
+  runners cannot do either.
 - Hardware that acknowledges fsync without persisting is out of model.
 - Only local filesystems are supported: exclusive create, `link()` and pid liveness
   are not trustworthy on NFS/SMB. FAT/exFAT volumes lack hard links.
@@ -536,7 +562,8 @@ benchmark report as a workflow artifact (`activation-bench-<os>`, 90 days).
 - power-loss evidence on Windows and macOS: process crashes now run in CI there, but
   the NTFS journal-barrier hypothesis behind `file-fsync-only` is untested against a
   real power loss;
-- a real power-loss drill on Linux;
+- a real power-loss drill on Linux (file contents are measured on LazyFS, which is no
+  drill);
 - serving `openResource` / `readResource` through the runtime's protocol handler
   (#23);
 - coupling update metadata through commit bindings (ADR-009);

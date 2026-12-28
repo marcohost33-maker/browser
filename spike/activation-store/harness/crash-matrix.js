@@ -340,7 +340,7 @@ export const NEGATIVE_CONTROLS = Object.freeze([
     name: 'unsynced-file-contents',
     description: 'file fsync acknowledged but not performed',
     scenario: 'update',
-    lie: { skipFileSync: true },
+    lie: { skipFileSync: () => true },
   },
   {
     name: 'unsynced-commit-directory',
@@ -762,43 +762,59 @@ export async function runNegativeControls({ controls = NEGATIVE_CONTROLS, sample
 
 // ------------------------------------------------------------------- real files
 
-// Process crashes against the real filesystem through the Node adapter. The setup
-// state is built once and copied per crash point; recovery runs in a new process.
+// The setup state of a scenario on a real filesystem, built once and copied per crash
+// point, and what an uninterrupted operation does with it.
+async function prepareRealFs(io, workspace, scenario, wrap = (inner) => inner) {
+  const template = join(workspace, `${scenario.name}-template`);
+  await io.mkdir(template, 0o700);
+  await io.mkdir(join(template, 'apps'), 0o700);
+  const templateRoot = join(template, 'apps', 'store');
+  await scenario.setup(environment(io, templateRoot, 'setup'));
+  const durable = await runUnsyncedSetup(scenario, io, templateRoot);
+  const old = await observe(io, templateRoot);
+
+  const baselineDirectory = join(workspace, `${scenario.name}-baseline`);
+  await cp(template, baselineDirectory, { recursive: true });
+  const baselineRoot = join(baselineDirectory, 'apps', 'store');
+  const counting = createCrashingIo(wrap(io));
+  await scenario.operation(environment(counting.io, baselineRoot, 'operation'));
+  return {
+    template,
+    trace: counting.trace,
+    expected: { durable, old, new: await observe(io, baselineRoot) },
+  };
+}
+
+// Runs the operation until its `crashAt`-th mutating call. Returns what it threw, if
+// that was anything but the simulated crash.
+async function crashOnRealFs(io, scenario, root, crashAt, wrap = (inner) => inner) {
+  try {
+    await scenario.operation(environment(createCrashingIo(wrap(io), { crashAt }).io, root, 'operation'));
+  } catch (error) {
+    if (!(error instanceof SimulatedCrash)) return error;
+  }
+  return null;
+}
+
+// Process crashes against the real filesystem through the Node adapter; recovery runs
+// in a new process.
 export async function runRealFsProcessCrashMatrix({ scenarios = SCENARIOS, baseDirectory = tmpdir() } = {}) {
   const io = createNodeIo();
   const workspace = await mkdtemp(join(baseDirectory, 'activation-crash-matrix-'));
   const results = [];
   try {
     for (const scenario of scenarios) {
-      const template = join(workspace, `${scenario.name}-template`);
-      await io.mkdir(template, 0o700);
-      await io.mkdir(join(template, 'apps'), 0o700);
-      const templateRoot = join(template, 'apps', 'store');
-      await scenario.setup(environment(io, templateRoot, 'setup'));
-      const durable = await runUnsyncedSetup(scenario, io, templateRoot);
-      const old = await observe(io, templateRoot);
-
-      const baselineDirectory = join(workspace, `${scenario.name}-baseline`);
-      await cp(template, baselineDirectory, { recursive: true });
-      const baselineRoot = join(baselineDirectory, 'apps', 'store');
-      const counting = createCrashingIo(io);
-      await scenario.operation(environment(counting.io, baselineRoot, 'operation'));
-      const expected = { durable, old, new: await observe(io, baselineRoot) };
-      const mutations = counting.trace.length;
-
+      const { template, trace, expected } = await prepareRealFs(io, workspace, scenario);
+      const mutations = trace.length;
       const target = counter();
       for (let crashAt = 1; crashAt <= mutations + 1; crashAt += 1) {
         const attemptDirectory = join(workspace, `${scenario.name}-${crashAt}`);
         await cp(template, attemptDirectory, { recursive: true });
         const root = join(attemptDirectory, 'apps', 'store');
-        const crashing = createCrashingIo(io, { crashAt });
-        try {
-          await scenario.operation(environment(crashing.io, root, 'operation'));
-        } catch (error) {
-          if (!(error instanceof SimulatedCrash)) {
-            record(target, [`operation-threw:${describe(error)}`], { crashAt });
-            continue;
-          }
+        const error = await crashOnRealFs(io, scenario, root, crashAt);
+        if (error) {
+          record(target, [`operation-threw:${describe(error)}`], { crashAt });
+          continue;
         }
         target.distinctStates += 1;
         const result = await recoverAndCheck(io, root, 'recovery', scenario, expected);
@@ -808,6 +824,62 @@ export async function runRealFsProcessCrashMatrix({ scenarios = SCENARIOS, baseD
         await rm(attemptDirectory, { recursive: true, force: true });
       }
       results.push({ scenario: scenario.name, mutatingOperations: mutations, crashPoints: mutations + 1, processCrash: target });
+    }
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+  return results;
+}
+
+// Trace paths without the temporary directory of the run.
+const inStore = (path) => path.replaceAll(/[^ ]*[\\/]apps[\\/]store/g, '');
+
+// Power loss on a filesystem that loses unsynced data (`disk`, tests/support/lazyfs.mjs):
+//
+//   disk.root                    where the attempts live
+//   disk.copyDurably(from, to)   the setup state, with every byte synced
+//   disk.cut(directory)          lose what was not synced; true if the cut proved it did
+//
+// Per crash point: crash, cut, recover, cut again, recover again, repeat the operation.
+// Such a filesystem never takes back a rename, link or unlink, so with every barrier in
+// place a cut changes nothing that a reader could see before it. `wrap` runs the
+// operation (not the recovery) on an io that lies about its syncs.
+export async function runPowerLossMatrix({ disk, scenarios = SCENARIOS, wrap, baseDirectory = tmpdir() }) {
+  const io = createNodeIo();
+  const workspace = await mkdtemp(join(baseDirectory, 'activation-power-loss-'));
+  const results = [];
+  try {
+    for (const scenario of scenarios) {
+      const { template, trace, expected } = await prepareRealFs(io, workspace, scenario, wrap);
+      const rows = [];
+      for (let crashAt = 1; crashAt <= trace.length + 1; crashAt += 1) {
+        const directory = join(disk.root, `${scenario.name}-${crashAt}`);
+        await disk.copyDurably(template, directory);
+        const root = join(directory, 'apps', 'store');
+        const error = await crashOnRealFs(io, scenario, root, crashAt, wrap);
+        if (error) throw error;
+        const violations = [];
+        const visible = await observeAfterCrash(io, root);
+        const cuts = [await disk.cut(directory)];
+        const left = await observeAfterCrash(io, root);
+        if (left !== visible) violations.push('visible-state-lost');
+        if (crashAt > trace.length && left !== expected.new) violations.push('returned-operation-lost');
+        const recovered = await recoverAndCheck(io, root, 'recovery', scenario, expected);
+        violations.push(...recovered.violations);
+        if (violations.length === 0) {
+          cuts.push(await disk.cut(directory));
+          if (await observeAfterCrash(io, root) !== recovered.tuple) violations.push('recovered-state-lost');
+          violations.push(...(await recoverAndCheck(io, root, 'post-recovery', scenario, expected)).violations);
+          violations.push(...await reconcileAndCheck(io, root, scenario, expected));
+        }
+        const state = ['old', 'new', 'durable'].find((key) => expected[key] === left) ?? 'other';
+        rows.push({ crashAt, state, cuts, violations });
+      }
+      results.push({
+        scenario: scenario.name,
+        trace: trace.map(({ kind, path }) => ({ kind, path: inStore(path) })),
+        rows,
+      });
     }
   } finally {
     await rm(workspace, { recursive: true, force: true });
