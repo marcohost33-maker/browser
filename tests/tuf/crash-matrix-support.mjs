@@ -19,7 +19,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmod, cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { initClient, refreshClient } from '../../spike/tuf-offline-metadata/client/client-core.mjs';
@@ -126,6 +126,10 @@ export async function readJsonLines(path) {
   return text.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
 }
 
+/** The same for a record that a process writes only once it does something. */
+export const readRecord = (path) => readJsonLines(path)
+  .catch((error) => (error?.code === 'ENOENT' ? [] : Promise.reject(error)));
+
 /** Trusted state after the scenario's setup refresh: the "old" state. */
 export async function prepareTemplate(fx, base, scenario) {
   const template = join(base, 'template');
@@ -205,11 +209,11 @@ export async function traceRefresh(base, sourceDir, name, bundle, { withOps = fa
  * acknowledges file or directory syncs without performing them (see the worker).
  * Returns the worker's log.
  */
-export async function killRefresh(base, metadataDir, tag, bundle, killAt, steps, { lie } = {}) {
+export async function killRefresh(base, metadataDir, tag, bundle, killAt, steps, { lie, opsLog } = {}) {
   const log = join(base, `${tag}.log`);
   const killed = await runWorker(base, {
     mode: 'refresh', metadataDir, now: NOW.toISOString(), mirror: bundle,
-    killAt, total: steps.length, log, out: join(base, `${tag}.out.json`),
+    killAt, total: steps.length, log, out: join(base, `${tag}.out.json`), opsLog,
     ...(lie ? { lie } : {}),
   });
   assert.equal(killed.signal, 'SIGKILL', `${tag}: not killed (status ${killed.status})\n${killed.stderr}`);
@@ -250,13 +254,26 @@ export async function failRefresh(base, metadataDir, tag, bundle, failAt, failCo
   };
 }
 
-/** Lay a power-loss state down as a private directory, the way the client creates one. */
-export async function materialize(dir, files) {
+/** Lay a power-loss state down as private directories, the way the client creates them. */
+export async function materialize(dir, { files, directories }) {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700);
+  for (const name of directories) await mkdir(join(dir, name), { recursive: true, mode: 0o700 });
   for (const [name, content] of files) {
     await writeFile(join(dir, name), content, { mode: 0o600 });
   }
+}
+
+/** The other way round: what is below `dir`, as powerLossStates() takes it. */
+export async function readTree(dir) {
+  const [files, directories] = [new Map(), []];
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  for (const entry of entries) {
+    const path = relative(dir, join(entry.parentPath, entry.name));
+    if (entry.isDirectory()) directories.push(path);
+    else files.set(path, await readFile(join(dir, path)));
+  }
+  return { files, directories };
 }
 
 /**

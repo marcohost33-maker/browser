@@ -14,7 +14,6 @@ if (!corpusPath || !outputPath) {
   throw new Error('usage: node browser-refresh-oracle.mjs <refresh-corpus.json> <result.json>');
 }
 const corpus = JSON.parse(readFileSync(corpusPath, 'utf8'));
-const now = new Date(corpus.now);
 
 const mirror = (files) => async (url) => {
   const encoded = files[String(url).slice(BASE.length)];
@@ -56,7 +55,7 @@ for (const scenario of corpus.scenarios) {
     const steps = [];
     for (const step of scenario.steps) {
       const error = refusedStart ?? await refusal(() => refreshClient({
-        metadataDir: directory, metadataUrl: BASE, now, fetchImpl: mirror(step.mirror),
+        metadataDir: directory, metadataUrl: BASE, now: new Date(step.now ?? corpus.now), fetchImpl: mirror(step.mirror),
       }));
       steps.push({ decision: error === null ? 'accept' : 'reject', error, versions: storedVersions(directory) });
     }

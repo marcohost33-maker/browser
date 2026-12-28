@@ -67,6 +67,10 @@ def refresh(directory: Path, root: bytes, files: dict, now: datetime) -> dict:
     }
 
 
+def timestamp(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("corpus")
@@ -75,11 +79,13 @@ def main() -> int:
 
     corpus = json.loads(Path(args.corpus).read_text(encoding="utf-8"))
     root = base64.b64decode(corpus["trusted_root_b64"], validate=True)
-    now = datetime.fromisoformat(corpus["now"].replace("Z", "+00:00"))
     results = []
     for scenario in corpus["scenarios"]:
         with tempfile.TemporaryDirectory() as directory:
-            steps = [refresh(Path(directory), root, step["mirror"], now) for step in scenario["steps"]]
+            steps = [
+                refresh(Path(directory), root, step["mirror"], timestamp(step.get("now", corpus["now"])))
+                for step in scenario["steps"]
+            ]
         results.append({"name": scenario["name"], "steps": steps})
 
     payload = {"oracle": "python-tuf Updater", "version": tuf.__version__, "results": results}

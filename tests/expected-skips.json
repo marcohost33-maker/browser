@@ -513,22 +513,43 @@
       "covered_by": "security-ci runs it on Linux"
     },
     {
+      "file": "tests/tuf/tuf-client-cli.test.js",
+      "test": "an empty directory below one that this account can neither read nor write is accepted",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
       "file": "tests/tuf/tuf-client-download-kill.test.js",
-      "test": "process kill before every download step leaves old or new target under its own metadata (scenario 1)",
+      "test": "process kill before every download step leaves old or new targets under their own metadata (scenario 1)",
       "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
       "ci": "runs",
       "covered_by": "security-ci runs it on Linux"
     },
     {
       "file": "tests/tuf/tuf-client-download-kill.test.js",
-      "test": "process kill before every download step leaves old or new target under its own metadata (scenario 2)",
+      "test": "process kill before every download step leaves old or new targets under their own metadata (scenario 2)",
       "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
       "ci": "runs",
       "covered_by": "security-ci runs it on Linux"
     },
     {
       "file": "tests/tuf/tuf-client-download-kill.test.js",
-      "test": "every power-loss state of the target directory holds the old or the new target, and a returned download is durable",
+      "test": "process kill before every download step leaves old or new targets under their own metadata (scenario 3)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-download-kill.test.js",
+      "test": "every power-loss state of a download holds old or new targets, and a returned download is durable (scenario 1)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-download-kill.test.js",
+      "test": "every power-loss state of a download holds old or new targets, and a returned download is durable (scenario 3)",
       "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
       "ci": "runs",
       "covered_by": "security-ci runs it on Linux"
@@ -620,6 +641,34 @@
     {
       "file": "tests/tuf/tuf-client-power-loss.test.js",
       "test": "every power-loss state of a refresh is old, new or refused, and a returned refresh is durable (scenario 3)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-power-loss.test.js",
+      "test": "a refresh after a killed one makes durable what that one left (scenario 1)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-power-loss.test.js",
+      "test": "a refresh after a killed one makes durable what that one left (scenario 2)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-power-loss.test.js",
+      "test": "a refresh after a killed one makes durable what that one left (scenario 3)",
+      "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
+      "file": "tests/tuf/tuf-client-power-loss.test.js",
+      "test": "a refused refresh after a killed one makes durable what that one left",
       "runs_when": "not on Windows: a process cannot end itself there as SIGKILL does",
       "ci": "runs",
       "covered_by": "security-ci runs it on Linux"

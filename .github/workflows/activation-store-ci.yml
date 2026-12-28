@@ -23,6 +23,7 @@ on:
     branches: ["main"]
     paths:
       - "scripts/lib/**"
+      - "scripts/run-tests.js"
       - "spike/activation-store/**"
       - "spike/tuf-offline-metadata/**"
       - "tests/activation/**"
@@ -31,6 +32,7 @@ on:
     branches: ["main"]
     paths:
       - "scripts/lib/**"
+      - "scripts/run-tests.js"
       - "spike/activation-store/**"
       - "spike/tuf-offline-metadata/**"
       - "tests/activation/**"
@@ -67,7 +69,7 @@ jobs:
           # Rebuilds the committed crash report and compares it byte for byte. The
           # model has no platform in it, so one platform is enough.
           ACTIVATION_MATRIX_FULL: ${{ runner.os == 'Linux' && '1' || '0' }}
-        run: node --test "tests/activation/*.test.js"
+        run: node scripts/run-tests.js tests/activation
       # Every control of the store, removed or moved one at a time, must make a focused
       # test fail on an assertion; a crash or a timeout is no kill. Linux only: the boundary mutants need POSIX owner and mode bits, and
       # one platform is enough to show that the tests can see each control.
@@ -79,7 +81,7 @@ jobs:
       - name: latency and peak memory by package size (ADR-007a section 9)
         run: node spike/activation-store/bench.mjs --ci --json activation-bench.json
       - name: keep the benchmark report
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: activation-bench-${{ matrix.os }}
           path: activation-bench.json
