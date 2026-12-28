@@ -231,7 +231,7 @@ counts as of 2026-12-28:
 | Single kill, rotation with reset (C2) | 29 | K1-K5 hold; 10 / 17 / 2 |
 | Single kill, rotation over targets floor 99999 (C3) | 29 | K1-K5 hold; 10 / 17 / 2 |
 | Double kill (second kill inside the recovery), C2, every third recovery step and the last | 137 recovery kills from 16 distinct first-kill states | K1-K5 hold |
-| Double kill, all scenarios, every recovery step (`BROWSER_TUF_CRASH_EXHAUSTIVE=1`, 232 s) | 186 + 451 + 478 = 1,115 recovery kills from 10 + 16 + 17 distinct first-kill states | K1-K5 hold; states after the second kill 160 old / 875 between / 80 new |
+| Double kill, all scenarios, every recovery step (`BROWSER_TUF_CRASH_EXHAUSTIVE=1`, 6 min) | 140 + 357 + 376 = 873 recovery kills from 10 + 16 + 17 distinct first-kill states | K1-K5 hold |
 | Kill during the bootstrap (`initClient`) | 10 | no torn root; re-init completes an absent root, refuses a present one; first refresh verifies and sweeps temps; the root survives a power cut after the next command |
 | Power loss (model), three scenarios | 16 + 28 + 28 operations, 10 + 16 + 17 distinct states | K1-K6 hold; one state after return each, the new one |
 | Kill, second refresh, then power loss (model), three scenarios | 18 + 29 + 29 kill points | K6 holds; at 2 points each the second refresh has nothing to fetch |
