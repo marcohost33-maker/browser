@@ -1,0 +1,41 @@
+name: Build LazyFS
+description: Install FUSE and build LazyFS from the pinned commits of scripts/build-lazyfs.mjs
+
+inputs:
+  evidence:
+    description: Directory for the package versions and the provenance of the build
+    required: true
+
+outputs:
+  bin:
+    description: The LazyFS binary
+    value: ${{ steps.build.outputs.bin }}
+  provenance:
+    description: provenance.json of the build
+    value: ${{ steps.build.outputs.provenance }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install FUSE and the build toolchain
+      shell: bash
+      env:
+        EVIDENCE: ${{ inputs.evidence }}
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q --no-install-recommends cmake g++ pkg-config fuse3 libfuse3-dev
+        test -c /dev/fuse
+        mkdir -p "$EVIDENCE"
+        dpkg-query -W -f '${Package} ${Version}\n' fuse3 libfuse3-3 libfuse3-dev > "$EVIDENCE/packages.txt"
+        cat "$EVIDENCE/packages.txt"
+
+    - name: Build LazyFS from pinned commits
+      id: build
+      shell: bash
+      env:
+        EVIDENCE: ${{ inputs.evidence }}
+      run: |
+        bin="$(node scripts/build-lazyfs.mjs "$RUNNER_TEMP/lazyfs")"
+        cp "$RUNNER_TEMP/lazyfs/provenance.json" "$EVIDENCE/provenance.json"
+        echo "bin=$bin" >> "$GITHUB_OUTPUT"
+        echo "provenance=$RUNNER_TEMP/lazyfs/provenance.json" >> "$GITHUB_OUTPUT"

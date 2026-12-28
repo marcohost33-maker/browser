@@ -2,6 +2,48 @@
   "schema": "browser-tests/expected-skips/v1",
   "skips": [
     {
+      "file": "tests/activation/activation-store-lazyfs.test.js",
+      "test": "LazyFS calibration: a hard link shares the data of its file, synced or lost",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/activation/activation-store-lazyfs.test.js",
+      "test": "power loss on LazyFS at every crash point, and again after recovery, leaves the store in the old or the new state",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/activation/activation-store-lazyfs.test.js",
+      "test": "negative control on LazyFS: lock files whose sync is not performed are caught, exactly where nothing else covers them",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/activation/activation-store-lazyfs.test.js",
+      "test": "negative control on LazyFS: object files whose sync is not performed are caught, exactly where nothing else covers them",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/activation/activation-store-lazyfs.test.js",
+      "test": "negative control on LazyFS: commit files whose sync is not performed are caught, exactly where nothing else covers them",
+      "runs_when": "BROWSER_LAZYFS_BIN names a LazyFS build, on Linux with FUSE (/dev/fuse, fusermount3); never on Windows",
+      "ci": "skipped",
+      "covered_by": "power-loss-lazyfs builds the pinned LazyFS on Linux and runs them with BROWSER_REQUIRE_LAZYFS=1 (a skip fails there)"
+    },
+    {
+      "file": "tests/activation/activation-store-lazyfs.test.js",
+      "test": "without lost data the same unperformed syncs go unseen: the detection comes from the cut, not from the harness",
+      "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",
+      "ci": "runs",
+      "covered_by": "security-ci runs it on Linux"
+    },
+    {
       "file": "tests/activation/activation-store.test.js",
       "test": "a streamed resource survives collection of its version because the handle pins the bytes",
       "runs_when": "not on Windows: it needs POSIX owners, mode bits, links or FIFOs",

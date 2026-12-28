@@ -3,7 +3,7 @@
 // tuf-client-process-kill.test.js kills a refresh before every step, but a SIGKILL
 // keeps the kernel page cache, so a missing fsync is invisible there.
 // tuf-client-power-loss.test.js models a power cut (ALICE-style, P1-P3) instead of
-// measuring one. This file measures the data half on LazyFS (lazyfs-support.mjs),
+// measuring one. This file measures the data half on LazyFS (../support/lazyfs.mjs),
 // with the Jepsen pattern "kill, then lose unsynced writes":
 //
 //   for every kill point k of the single-kill matrix:
@@ -34,26 +34,21 @@
 // instead. Evidence rows go to BROWSER_TUF_KILL_REPORT when it is set, bound to the
 // LazyFS build by BROWSER_LAZYFS_PROVENANCE (scripts/build-lazyfs.mjs).
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
-import { release } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { MATRIX_SKIP, scenarios, writeReport } from './crash-matrix-support.mjs';
 import {
   canarySize,
-  firstPublished,
-  LAZYFS_BIN,
   LAZYFS_REQUIRED,
-  lazyfsMatrix,
   lazyfsUnavailable,
   mountLazyFs,
   nullBackend,
+  provenance,
   writeCanary,
-} from './lazyfs-support.mjs';
+} from '../support/lazyfs.mjs';
+import { firstPublished, lazyfsMatrix } from './lazyfs-support.mjs';
 
 const UNAVAILABLE = lazyfsUnavailable();
 const LAZYFS_SKIP = MATRIX_SKIP || (!LAZYFS_REQUIRED && UNAVAILABLE);
@@ -61,30 +56,6 @@ const K1_VIOLATION = /\.json is neither the old nor the new file/;
 
 function requireLazyFs() {
   assert.equal(UNAVAILABLE, null, `BROWSER_REQUIRE_LAZYFS=1, but ${UNAVAILABLE}`);
-}
-
-/**
- * What ran, for the evidence: backend, backing filesystem, kernel, FUSE, and the
- * LazyFS build (scripts/build-lazyfs.mjs writes BROWSER_LAZYFS_PROVENANCE). The
- * binary that mounted is bound to that build by its SHA-256.
- */
-function provenance(backend) {
-  const fuse = spawnSync('fusermount3', ['-V'], { encoding: 'utf8' });
-  const build = process.env.BROWSER_LAZYFS_PROVENANCE
-    ? JSON.parse(readFileSync(process.env.BROWSER_LAZYFS_PROVENANCE, 'utf8'))
-    : null;
-  const binarySha256 = backend.kind === 'lazyfs'
-    ? createHash('sha256').update(readFileSync(LAZYFS_BIN)).digest('hex')
-    : null;
-  if (build !== null) assert.equal(binarySha256, build.binary_sha256, 'the mounted binary is not the pinned build');
-  return {
-    backend: backend.kind,
-    backingFilesystem: backend.filesystem,
-    kernel: release(),
-    fusermount: fuse.status === 0 ? fuse.stdout.trim() : null,
-    lazyfsCommit: build?.commits?.lazyfs ?? null,
-    lazyfsBinarySha256: binarySha256,
-  };
 }
 
 async function writeUnsynced(path, bytes) {
