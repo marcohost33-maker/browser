@@ -191,6 +191,7 @@ A mutant is `killed` only if exactly the detectors it names noticed it:
   or that sees the mutant and is not named, makes it `misattributed`, and the study fails.
 - Every witness first has to pass on the unchanged source, in the environment its mutant
   gets. Otherwise nothing is judged.
+- A run in which no mutant was evaluated fails: "0 of 0 killed" is no result.
 
 Before 2026-12-26 any failing test of the whole suite counted, and nobody compared
 `detectableBy` with the result. Three of 78 mutants were then found by an exception alone

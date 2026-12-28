@@ -164,6 +164,17 @@ test('the TUF study checks the claim which detectors notice a mutant, in both di
   ]);
 });
 
+test('a TUF study that evaluated nothing is not a passed one', async (t) => {
+  const kills = { ...escapes, replace: 'const canonicalString = (value) => JSON.stringify(value) || ' };
+  const asked = { id: 'asked', ...kills };
+  const notAsked = { id: 'not asked', ...kills, detectableBy: ['python'] };
+  assert.equal((await study(t, 'unit', [asked, notAsked])).exitCode, 0, 'the one that was asked is noticed');
+  const nothing = await study(t, 'unit', [notAsked]);
+  assert.deepEqual(nothing.statuses, [['not asked', 'not-evaluated', null]]);
+  assert.equal(nothing.exitCode, 1);
+  assert.equal((await study(t, 'unit', [])).exitCode, 1, 'no mutant at all');
+});
+
 test('the TUF study judges nothing while a witness does not pass on the unchanged source', async (t) => {
   const { exitCode, report } = await study(t, 'unit', [
     { id: 'fine', ...escapes, replace: 'const canonicalString = (value) => JSON.stringify(value) || ' },

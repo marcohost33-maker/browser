@@ -53,6 +53,21 @@ Behebung: ein Zeuge je Mutant, dasselbe Urteil, und der Vergleich der Angabe mit
 Ergebnis in beide Richtungen. Der Fund am Activation-Store war kein Einzelfall; nach einem
 Fehler im Messwerkzeug gehoert jedes Werkzeug derselben Art angesehen.
 
+## Nachtrag (2026-12-28): 0 von 0 getoetet war gruen
+
+Auch die neue Fassung hatte noch einen Weg zu einem gruenen Ende ohne Ergebnis. Waehlt man
+nur Mutanten, die keine der gewaehlten Pruefungen beurteilt (`--detectors differential`
+und ein Mutant nur fuer `unit`), dann ist nichts getoetet und nichts zu toeten: Exit 0.
+Die CI war nie betroffen, denn dort gilt `--require-all`. Ein Lauf ohne beurteilten
+Mutanten scheitert jetzt. Leere Eingaben der beiden Vergleiche und des Testlaufs waren
+schon vorher Fehler.
+
+Zwei verwandte Fragen ergaben keinen Befund. Ein Test, der den Quelltext des geprueften
+Moduls als Daten liest, wird bei jeder Aenderung rot und taugt nicht als Zeuge. Zur Laufzeit
+gemessen (Kindprozesse eingeschlossen) gibt es in `tests/tuf` und `tests/activation` genau
+einen: Er bindet den Bericht der Crash-Matrix an die Quellen, und keine der 41 Mutationen
+nennt ihn. Und zwei Laeufe der Studie nennen fuer alle 78 Mutanten dieselben Zeugen.
+
 ## Lehre
 
 Zu jeder Sperre, die zwischen zwei Schritten steht, gehoeren zwei Mutanten: einer ohne sie

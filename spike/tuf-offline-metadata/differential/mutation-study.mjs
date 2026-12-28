@@ -1082,8 +1082,12 @@ export async function main(argv = process.argv.slice(2), mutants = MUTANTS) {
   console.log(JSON.stringify(report.summary));
 
   const evaluated = report.summary.mutants - report.summary.not_evaluated;
-  const failed = report.summary.mutants === 0
-    || report.summary.killed !== evaluated
+  if (evaluated === 0) {
+    // "0 of 0 killed" is no result: nothing was asked.
+    console.error('no mutant was evaluated: none of the selected detectors is named by a selected mutant');
+    return 1;
+  }
+  const failed = report.summary.killed !== evaluated
     || (options.requireAll && report.summary.not_evaluated > 0);
   return failed ? 1 : 0;
 }
