@@ -160,12 +160,11 @@ test('a FIFO at the output path does not block the download', {
     mode: 'download',
     metadataDir: join(fx.dir, 'metadata'),
     targetDir: join(fx.dir, 'targets'),
-    targetName: TARGET_NAME,
+    targets: { [TARGET_NAME]: b64(TARGET) },
     now: NOW.toISOString(),
     mirror: {
       roots: [], timestamp: b64(fx.timestamp), snapshot: b64(fx.snapshot), targets: b64(fx.targets),
     },
-    targetBytes: b64(TARGET),
     killAt: null,
     log: join(fx.dir, 'fifo-steps.log'),
     out,
@@ -177,8 +176,7 @@ test('a FIFO at the output path does not block the download', {
   assert.equal(run.status, 0, run.stderr);
 
   const result = JSON.parse(await readFile(out, 'utf8'));
-  assert.equal(result.cached, false);
-  assert.equal(result.targetRequests, 1);
+  assert.deepEqual(result.targets.map(({ cached, requests }) => [cached, requests]), [[false, 1]]);
   assert.equal((await lstat(outputPath)).isFile(), true);
   assert.deepEqual(await readFile(outputPath), TARGET);
 });

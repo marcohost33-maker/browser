@@ -24,7 +24,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import test from 'node:test';
 
 import { sha256 } from '../../spike/tuf-offline-metadata/tuf-offline.js';
@@ -43,6 +43,7 @@ import {
   traceRefresh,
   writeReport,
 } from './crash-matrix-support.mjs';
+import { powerLossStates } from './power-loss-model.mjs';
 
 const EXHAUSTIVE = process.env.BROWSER_TUF_CRASH_EXHAUSTIVE === '1';
 const TEMP_NAME = /^\.(.+)\.tmp-\d+-\d+$/;
@@ -202,11 +203,31 @@ test('a kill during the bootstrap leaves no root or the exact root, and init or 
     const context = `init kill ${killAt} (${pointLabel(steps, killAt)})`;
     const metadataDir = join(base, `i${killAt}`, 'metadata');
     const log = join(base, `i${killAt}.log`);
+    const opsLog = join(base, `i${killAt}.ops`);
     const killed = await runWorker(base, {
       mode: 'init', metadataDir, sourceRoot, now: NOW.toISOString(),
-      killAt, total: steps.length, log, out: join(base, `i${killAt}.out.json`),
+      killAt, total: steps.length, log, out: join(base, `i${killAt}.out.json`), opsLog,
     });
     assert.equal(killed.signal, 'SIGKILL', `${context}: not killed\n${killed.stderr}`);
+
+    // In a copy: what the next command returns must survive a power cut, although the
+    // killed one may have left its directories and its rename without a sync.
+    const again = join(base, `i${killAt}-again`);
+    await cp(join(base, `i${killAt}`), again, { recursive: true }).catch((error) => {
+      if (error?.code !== 'ENOENT') throw error; // killed before the first directory
+    });
+    const initialised = await readFile(join(again, 'metadata', 'root.json')).then(() => true, () => false);
+    const next = await runWorker(base, {
+      mode: initialised ? 'refresh' : 'init', metadataDir: join(again, 'metadata'), sourceRoot,
+      now: NOW.toISOString(), mirror: newBundle, killAt: null,
+      log: join(base, `i${killAt}.again.log`), out: join(base, `i${killAt}.again.json`), opsLog,
+    });
+    assert.equal(next.status, 0, `${context}: ${next.stderr}`);
+    const ops = (await readJsonLines(opsLog)).map((op) => Object.fromEntries(Object.entries(op)
+      .map(([key, value]) => [key, ['name', 'from', 'to'].includes(key) ? posix.join('new/metadata', value) : value])));
+    for (const { files } of powerLossStates(new Map(), ops).finalStates) {
+      assert.deepEqual(files.get('new/metadata/root.json'), fx.root, `${context}: a power cut after the next ${initialised ? 'refresh' : 'init'} lost the root`);
+    }
 
     const out = join(base, `i${killAt}.after.json`);
     const after = await runWorker(base, {

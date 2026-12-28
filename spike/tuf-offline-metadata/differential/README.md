@@ -119,7 +119,7 @@ directory, against the same sequence of repository states:
 
 | File | Role |
 |---|---|
-| `generate-refresh-corpus.mjs` | 18 scenarios, 44 refreshes, with the expected answer of each step |
+| `generate-refresh-corpus.mjs` | 26 scenarios, 65 refreshes, with the expected answer of each step |
 | `browser-refresh-oracle.mjs`, `python_tuf_refresh_oracle.py` | run the scenarios, no network |
 | `compare-refresh.mjs` | compares decision, reason and stored versions after every step |
 
@@ -128,6 +128,15 @@ the root version only. python-tuf stores a verified timestamp or snapshot at onc
 and 5.5.7 ask, this client only together with the files it leads to. That is a deliberate
 departure, explained in [`../conformance/README.md`](../conformance/README.md). A
 scenario with a refusal names a control that both clients accept at the same step.
+
+A step can have its own time. Eight scenarios use it (2026-12-28). A timestamp that a mirror
+serves again is accepted until the second before it expires and refused from that second on:
+5.4.4 asks for an expiry **higher** than the start of the update. A new timestamp does not
+extend an expired snapshot, nor a new snapshot expired targets. An expired timestamp still
+counts as a rollback floor. A root that expired ends the refresh until its successor is
+there. Both clients agree in all of this, and also in what the last scenario shows, a limit:
+a clock that is set back makes expired metadata good again. Neither client checks the clock
+of the machine against anything.
 
 **What it found (2026-12-26).** The client verified a new root but stored it only
 together with the rest of the chain. If anything after it failed (no timestamp, a forged
@@ -205,8 +214,8 @@ wrong (`pr_nr/NR/exit-code-is-not-a-kill.md`).
 | `keyid-non-canonical` (`keyIdFor` hashes `JSON.stringify(key)`) | python-tuf keyid check only |
 | `snapshot-`, `targets-`, `timestamp-rollback-check-removed` (version floor comparison removed) | unit suite, differential, python-tuf |
 | `retained-version-binding-removed` (#55 version comparison removed) | unit suite only |
-| `client-*` (the mutants of the stateful client, counted in `mutations.json`: trusted-state boundary, ancestor rule, canonical IO path, directory judged on the canonical path, init re-check after `mkdir -p` and its location comparison, private `mkdir`, 5.3.11 reset marker write/order/removal, C5, read-once and read-back, bounded re-read, stale-temp sweep, in-place write, file/directory fsync, durable marker removal, fsync retried after a failure, directory-fsync error swallowed) | unit suite only, except for the next row |
-| `client-ancestor-sticky-refused`, `client-marker-keeps-targets-floor`, `client-marker-never-removed`, `client-final-root-expiry-ignored` | unit suite, whole refreshes against python-tuf |
+| `client-*` (the mutants of the stateful client, counted in `mutations.json`: trusted-state boundary, ancestor rule, canonical IO path, directory judged on the canonical path, init re-check after `mkdir -p` and its location comparison, private `mkdir`, 5.3.11 reset marker write/order/removal, C5, read-once and read-back, bounded re-read, stale-temp sweep, in-place write, file/directory fsync, durable marker removal, fsync retried after a failure, directory-fsync error swallowed, the state, cached target or directory that a killed run left without a sync) | unit suite only, except for the next row |
+| `client-ancestor-sticky-refused`, `client-marker-keeps-targets-floor`, `client-marker-never-removed`, `client-final-root-expiry-ignored`, `client-unchanged-timestamp-never-expires`, `expired-one-second-late` | unit suite, whole refreshes against python-tuf |
 | `client-root-waits-for-*`, `client-root-stored-unverified`, `client-refresh-ignores-stored-root` (when a new root is stored, 5.3.8) | unit suite, whole refreshes against python-tuf |
 | `other-signature-refuses-the-file`, `signature-in-capitals-not-counted`, `missing-role-key-refuses-root`, `unreachable-threshold-refuses-root` (a signed root that locks the client out) | unit suite, whole refreshes against python-tuf |
 | `canonical-strings-as-json` (a control character is signed as its JSON escape) | unit suite, python-tuf |
@@ -220,7 +229,8 @@ too: all of `tests/tuf/tuf-offline.test.js` is its witness and has to stay green
 Mutants of the crash and I/O error handling have a matrix as their witness and set the
 variable that switches it on (`BROWSER_TUF_KILL_MATRIX`, `BROWSER_TUF_IO_MATRIX`): in-place
 write, stale temps kept, verifier code leaked by the read-back, file and directory fsync,
-durable marker removal; fsync retried after a failure, directory-fsync error swallowed.
+durable marker removal, what a killed run left without a sync; fsync retried after a
+failure, directory-fsync error swallowed.
 They show that the matrix itself sees what it is there for. The LazyFS matrix never runs in
 the study: it needs FUSE and its own workflow (`power-loss-lazyfs.yml`), and every mutant it
 could see is already killed by the model.

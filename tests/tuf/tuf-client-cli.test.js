@@ -6,6 +6,7 @@ import {
   sign as signBytes,
 } from 'node:crypto';
 import fsPromises, {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -487,8 +488,9 @@ test('downloadTargets honours raised target-path limits end to end', async () =>
   assert.deepEqual(await readFile(join(targetDir, ...targetName.split('/'))), targetBytes);
 });
 
-test('atomicWriteFile fsyncs every directory entry that recursive mkdir created', async () => {
+test('atomicWriteFile makes the entry of every new directory durable, from the top down', async () => {
   const base = await mkdtemp(join(tmpdir(), 'browser-tuf-durable-'));
+  await writeFile(join(base, 'something'), '');
   const path = join(base, 'a', 'b', 'c', 'state.json');
 
   const created = await atomicWriteFile(path, Buffer.from('first'));
@@ -496,9 +498,9 @@ test('atomicWriteFile fsyncs every directory entry that recursive mkdir created'
   assert.deepEqual(
     created.directorySyncs.map((entry) => entry.path),
     [
-      join(base, 'a', 'b'),
-      join(base, 'a'),
       base,
+      join(base, 'a'),
+      join(base, 'a', 'b'),
       join(base, 'a', 'b', 'c'),
     ],
   );
@@ -513,6 +515,32 @@ test('atomicWriteFile fsyncs every directory entry that recursive mkdir created'
     [join(base, 'a', 'b', 'c')],
   );
   assert.equal((await readFile(path)).toString(), 'second');
+
+  // An empty directory may come from a run that died before it synced the entry.
+  await mkdir(join(base, 'left', 'over'), { recursive: true });
+  const intoLeftover = await atomicWriteFile(join(base, 'left', 'over', 'state.json'), Buffer.from('third'));
+  assert.deepEqual(
+    intoLeftover.directorySyncs.map((entry) => entry.path),
+    [join(base, 'left'), join(base, 'left', 'over')],
+  );
+});
+
+test('an empty directory below one that this account can neither read nor write is accepted', {
+  skip: process.platform === 'win32' && 'POSIX modes',
+}, async () => {
+  const base = await mkdtemp(join(tmpdir(), 'browser-tuf-foreign-parent-'));
+  const directory = join(base, 'parent', 'state');
+  await mkdir(directory, { recursive: true });
+  await chmod(join(base, 'parent'), 0o111);
+  try {
+    // Its entry is not one this account can have left behind, and it could not sync it.
+    // For the superuser no mode applies, so there the entry is synced.
+    const written = await atomicWriteFile(join(directory, 'state.json'), Buffer.from('x'));
+    assert.deepEqual(written.directorySyncs.map((entry) => entry.path),
+      process.getuid() === 0 ? [join(base, 'parent'), directory] : [directory]);
+  } finally {
+    await chmod(join(base, 'parent'), 0o700);
+  }
 });
 
 // Simulated crash inside the real write sequence: the first `completed` atomic

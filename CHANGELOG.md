@@ -9,6 +9,18 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Added
 
+- Netzsperre fuer alle Tests (`scripts/lib/network-guard.cjs`): `npm test` laesst keinen
+  Testprozess ins Netz, auch keine DNS-Frage, und erfaehrt jeden Versuch selbst. Ein Test,
+  der einen Fehler erwartet, kann ihn deshalb nicht verdecken. Wer einen Server auf dem
+  eigenen Rechner braucht, steht in `tests/loopback-tests.json`; heute sind das fuenf
+  Dateien. Die Sperre deckt Node-Prozesse, sie ist keine Sandbox.
+- Vergleich ganzer TUF-Refreshes mit fortschreitender Uhr: 26 Szenarien, 65 Refreshes
+  (vorher 18 und 44). Ein gleicher Timestamp wird bis zur Sekunde vor dem Ablauf angenommen
+  und ab dieser Sekunde abgelehnt; beide Clients antworten in allen acht neuen Faellen gleich.
+- Stromausfall-Modell fuer ganze Verzeichnisbaeume: ein neues Verzeichnis geht mit allem
+  darin verloren, bis sein Elternverzeichnis gesichert ist. Die Download-Matrix kennt jetzt
+  mehrere Targets je Aufruf (64 Kill-Punkte), und auf einen Kill mit Neustart folgt der
+  Stromausfall. Mutationsstudie: 85 Mutanten (vorher 78).
 - Abfluss-Test im echten Browser (`tests/e2e/browser-egress.e2e.test.js`, laeuft in
   `security-ci` mit dem Chrome des Runner-Images): 44 Kanaele, je ein eigener
   Empfaenger, mit Positivkontrolle ohne Policy, dazu Worker, Medien, Downloads,
@@ -134,6 +146,19 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Fixed
 
+- **TUF-Client: ein Stromausfall konnte einen Stand zuruecknehmen, den ein Refresh schon
+  bestaetigt hatte.** Starb ein Refresh zwischen dem Umbenennen und der Sicherung des
+  Verzeichnisses, fand der naechste den neuen Stand im Zwischenspeicher des Systems, meldete
+  "nichts Neues" und sicherte nichts. Dasselbe galt fuer ein Target im Cache und fuer ein
+  neues Verzeichnis. Betraf auch den Widerruf von Schluesseln durch einen neuen Root. Jetzt
+  sichert jeder Lauf zuerst, worauf er aufbaut, auch wenn er danach ablehnt.
+- **Dependabot lief nie.** `.github/dependabot.yml` enthielt seit dem 14. Juli Angaben, die
+  es fuer `github-actions` nicht gibt; GitHub verwarf deshalb die ganze Datei, npm
+  eingeschlossen. Behoben, dazu ein Test, der gueltige Angaben je Oekosystem verlangt.
+- Zwei Workflows riefen `node --test` direkt auf und umgingen damit das
+  Vollstaendigkeits-Gate; sie laufen jetzt ueber `scripts/run-tests.js`.
+- Jede Action hat ueberall denselben Pin mit genannter Version (`actions/upload-artifact`
+  hatte zwei, jetzt 7.0.2).
 - Activation-Store-Benchmark (2026-12-02): Der Durchsatz wurde auf 0,1 MiB/s
   gerundet; das Smoke-Profil (16 KiB) ergab damit 0, sobald das Staging mit fsync
   laenger als ~0,31 s dauerte (Windows-CI an `c4d35dc`, Test
@@ -142,6 +167,9 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 
 ### Security
 
+- Dev-Abhaengigkeit `katex` per `overrides` auf 0.18.4 (GHSA-238p-pmpm-9mq7, niedrig,
+  behoben ab 0.18.2). `markdownlint` haengt noch an 0.16; die Zeile kann weg, sobald es
+  selbst eine behobene Fassung verlangt.
 - Activation-Store, gemessener Stromausfall (2026-12-28, PR #72): Bisher war der
   Stromausfall fuer den Store nur modelliert, und ein echter Prozess-Absturz verliert
   nichts. Jetzt folgt auf jeden der 347 Absturzpunkte ein Schnitt auf LazyFS, der alle

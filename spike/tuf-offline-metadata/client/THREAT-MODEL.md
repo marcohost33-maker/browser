@@ -211,7 +211,7 @@ directory exactly as the killed process left it:
 | K3 | Replaying the old bundle never verifies after a crash, and fails once anything new was committed (no floor goes back through a crash) |
 | K4 | One refresh with the new bundle reaches exactly the new state, without reset marker and verified offline; a second refresh is a no-update |
 | K5 | No temp file survives the next refresh |
-| K6 | (power loss) Once a refresh has returned, every power-loss state is exactly the new state, without reset marker |
+| K6 | (power loss) Once a refresh has returned, every power-loss state is exactly the new state, without reset marker, also if an earlier refresh was killed. What a refresh found on disk is durable even if it is refused |
 
 For an I/O error at a step (the process lives on), additionally:
 
@@ -222,18 +222,21 @@ For an I/O error at a step (the process lives on), additionally:
 | I3 | The failed refresh leaves no temp file behind |
 
 Measured on Linux (Node 22, ext4/overlay in a container, as superuser; the same
-tests passed in CI on `ubuntu-latest` as an unprivileged user, run 42798074801):
+tests passed in CI on `ubuntu-latest` as an unprivileged user, run 42798074801); step
+counts as of 2026-12-28:
 
 | Matrix | Points | Result |
 | --- | --- | --- |
-| Single kill, update v2->v3 | 20 | K1-K5 hold; 6 old / 12 between / 2 new |
-| Single kill, rotation with reset (C2) | 33 | K1-K5 hold; 11 / 20 / 2 |
-| Single kill, rotation over targets floor 99999 (C3) | 33 | K1-K5 hold; 11 / 20 / 2 |
-| Double kill (second kill inside the recovery), C2, every third recovery step and the last | 162 recovery kills from 16 distinct first-kill states | K1-K5 hold |
+| Single kill, update v2->v3 | 18 | K1-K5 hold; 6 old / 10 between / 2 new |
+| Single kill, rotation with reset (C2) | 29 | K1-K5 hold; 10 / 17 / 2 |
+| Single kill, rotation over targets floor 99999 (C3) | 29 | K1-K5 hold; 10 / 17 / 2 |
+| Double kill (second kill inside the recovery), C2, every third recovery step and the last | 137 recovery kills from 16 distinct first-kill states | K1-K5 hold |
 | Double kill, all scenarios, every recovery step (`BROWSER_TUF_CRASH_EXHAUSTIVE=1`, 232 s) | 186 + 451 + 478 = 1,115 recovery kills from 10 + 16 + 17 distinct first-kill states | K1-K5 hold; states after the second kill 160 old / 875 between / 80 new |
-| Kill during the bootstrap (`initClient`) | 9 | no torn root; re-init completes an absent root, refuses a present one; first refresh verifies and sweeps temps |
-| Power loss (model), three scenarios | 18 + 32 + 32 operations, 10 + 16 + 17 distinct states | K1-K6 hold; one state after return each, the new one |
-| I/O error at every step (ENOSPC at mkdir, create, write; EIO at fsync, directory fsync, rename, unlink), three scenarios | 19 + 32 + 32 | I1-I3 and K1-K5 hold; 6 old / 12 between / 1 new, 11 / 20 / 1, 11 / 20 / 1 (a failure at the last directory fsync leaves the new files, unconfirmed) |
+| Kill during the bootstrap (`initClient`) | 10 | no torn root; re-init completes an absent root, refuses a present one; first refresh verifies and sweeps temps; the root survives a power cut after the next command |
+| Power loss (model), three scenarios | 16 + 28 + 28 operations, 10 + 16 + 17 distinct states | K1-K6 hold; one state after return each, the new one |
+| Kill, second refresh, then power loss (model), three scenarios | 18 + 29 + 29 kill points | K6 holds; at 2 points each the second refresh has nothing to fetch |
+| Kill, refused refresh (a mirror that has nothing), then power loss (model), C2 | 29 kill points | One state after the refusal, the one the refresh had found |
+| I/O error at every step (ENOSPC at mkdir, create, write; EIO at fsync, directory fsync, rename, unlink), three scenarios | 17 + 28 + 28 | I1-I3 and K1-K5 hold; 6 old / 10 between / 1 new, 10 / 17 / 1, 10 / 17 / 1 (a failure at the last directory fsync leaves the new files, unconfirmed) |
 
 Measured on LazyFS in CI (`power-loss-lazyfs`, run 51873581553 at `6520b33`, 2026-12-26; first green run 51872734264): GitHub-hosted
 `ubuntu-24.04` (image 20261129.29.1), LazyFS `3edad01` built from pinned sources
@@ -250,7 +253,17 @@ Measured on LazyFS in CI (`power-loss-lazyfs`, run 51873581553 at `6520b33`, 202
 
 Repeated with the client as reworked by #69 (roots stored as soon as they are
 verified), on the merge `5bc2342`: run 52013504312, kernel 7.0.0-1018-aws, the
-same step counts and the same results in every row.
+same step counts and the same results in every row. Since 2026-12-28 a refresh no longer
+calls `mkdir` for a directory that exists and syncs the metadata directory once at its
+start; the job now cuts at 18 + 29 + 29 points.
+
+The rows with a kill and a power loss in one record exist because their combination was
+missing. Up to 2026-12-28 a refresh that was killed between a rename and the sync of the
+directory left a state that the next refresh found in the page cache, reported as
+`no-update` and never synced. A power cut after that took it back, although a refresh had
+returned. The same held for a cached target and for a directory whose creator had died.
+The kill matrix could not see it, because a kill loses nothing, and the power-loss model
+could not, because it started from durable files only.
 
 ### What a refused refresh keeps
 
@@ -273,33 +286,36 @@ official TUF suite: `../conformance/README.md`.
 
 A download continues after the refresh: it writes the verified target through its
 own temp file in the target's directory. `tests/tuf/tuf-client-download-kill.test.js`
-kills a real `downloadTargets()` process before every step of **both** directories
-and after the last one. A fresh process observes both, downloads again, and
-downloads once more.
+kills a real `downloadTargets()` process before every step of **all** directories
+and after the last one. A fresh process observes them, downloads again, and
+downloads once more. The properties hold for each target of the call.
 
 | ID | Property |
 | --- | --- |
 | T1 | The output path is absent (only if it was before), or byte-equal to the previously verified target, or to the newly authorised one |
-| T2 | The new target is on disk only under completely committed new metadata; the metadata itself keeps K1 and K2 |
+| T2 | The new target is on disk only under completely committed new metadata, and never before the targets asked for earlier in the same call; the metadata itself keeps K1 and K2 |
 | T3 | One download by a fresh process converges: new metadata verified offline, the output is exactly the authorised bytes, and correct bytes already there are not fetched again |
 | T4 | No temp file is left in the metadata directory or beside the target |
 | T5 | A second download is a pure cache hit, without a target request |
-| T6 | (power loss) Once a download has returned, every power-loss state of the target's directory holds the new bytes |
+| T6 | (power loss) Once a download has returned, every power-loss state of all directories holds the new bytes, also if an earlier download was killed |
 
-Measured on Linux (Node 22.23.4, as superuser, 2026-11-16):
+Measured on Linux (Node 22.23.1, as superuser, 2026-12-28):
 
 | Matrix | Points | Result |
 | --- | --- | --- |
-| Single kill, first download (target directories do not exist yet) | 8 steps, 9 kill points | T1-T5 hold; target absent 7 / new 2; 3 kill points leave a target temp |
-| Single kill, update v2->v3 that replaces the cached target | 25 steps, 26 kill points | T1-T5 hold; target old 24 / new 2; 3 kill points leave a target temp |
-| Power loss (model) of the target's directory, replacing the cached target | 6 operations, 4 distinct states | T1-T6 hold; one state after return, the new one |
+| Single kill, first download (target directories do not exist yet) | 10 steps, 11 kill points | T1-T6 hold; target absent 9 / new 2; 3 kill points leave a target temp |
+| Single kill, update v2->v3 that replaces the cached target | 22 steps, 23 kill points | T1-T6 hold; target old 21 / new 2; 3 kill points leave a target temp |
+| Single kill, the same update with a second target in a new directory | 29 steps, 30 kill points | T1-T6 hold; both missing 21 / first new 7 / both new 2; 6 kill points leave a target temp |
+| Power loss (model), first download | 10 operations, 6 distinct states | T1-T6 hold; one state after return, the new one |
+| Power loss (model), update with two targets | 28 operations, 17 distinct states | T1-T6 hold; one state after return, the new one |
 
-Before the sweep existed, 3 of 9 and 3 of 26 kill points, and one power-loss state,
-failed T4. Limits of this evidence: one target per call; the power-loss model
-covers the entries of the target's existing directory, not the creation of new
-directories (there the trace must show a sync of every directory that gained an
-entry, which the test checks); kills inside the network read are not separate
-points, because nothing is on disk before the verified bytes are written.
+Before the sweep existed, 3 of 9 and 3 of 26 kill points (as counted then), and one
+power-loss state, failed T4. The model covers all directories together, new ones included:
+the entry of a new directory is one of its parent, and without the sync of the parent the
+directory is lost with everything in it. As a control the test removes the sync of each
+directory that gained an entry; every time the model loses a target. Limit of this
+evidence: kills inside the network read are not separate points, because nothing is on disk
+before the verified bytes are written.
 
 The matrices run in `node --test tests/tuf/*.test.js` (about one minute), skipped
 on Windows, where a process cannot SIGKILL itself in the same way. Every trace also

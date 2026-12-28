@@ -32,8 +32,10 @@
 // old bundle against a copy, then recovers with the new bundle, twice.
 //
 // Mode `download`: the same instrumentation around one downloadTargets() call, so
-// the steps of the target write (its own temp file, in the target's directory,
-// outside the metadata directory) are kill points too. Mode `after-download-crash`
+// the steps of each target write (its own temp file, in the target's directory,
+// outside the metadata directory) are kill points too. `spec.targets` maps the names of
+// the targets, in the order they are asked for, to the bytes the mirror serves; their
+// file names differ. Mode `after-download-crash`
 // is its observer: state of both directories as left, then a download with the new
 // bundle, then a second one that must be a pure cache hit.
 //
@@ -54,11 +56,9 @@ const TEMP_NAME = /^\.(.+)\.tmp-\d+-\d+$/;
 
 const spec = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const now = new Date(spec.now);
-const mirrorOf = (bundle) => bundleMirror({
-  roots: bundle.roots.map(decode),
-  timestamp: decode(bundle.timestamp),
-  snapshot: decode(bundle.snapshot),
-  targets: decode(bundle.targets),
+const mirrorOf = ({ roots, ...bundle }) => bundleMirror({
+  roots: roots.map(decode),
+  ...Object.fromEntries(Object.entries(bundle).map(([role, bytes]) => [role, decode(bytes)])),
 });
 
 // Names without pid/counter, so the step sequence is identical across runs.
@@ -205,14 +205,36 @@ async function snapshotDirectory(dir) {
 
 const TARGET_URL = 'https://repo.test/targets/';
 
-/** Metadata from the bundle, and one fixed body for every target request (counted). */
-function downloadMirror(bundle, targetB64, counter) {
+/** Metadata from the bundle, and the body of each target; counts the requests for it. */
+function downloadMirror(bundle, targets, requests) {
   const metadata = mirrorOf(bundle);
-  const body = Buffer.from(targetB64, 'base64');
   return async (url) => {
     if (!String(url).startsWith(TARGET_URL)) return metadata(url);
-    counter.targetRequests += 1;
+    // With consistent snapshots the file name is `<hash>.<name>`.
+    const name = Object.keys(targets).find((candidate) => String(url).endsWith(`.${basename(candidate)}`));
+    requests[name] += 1;
+    const body = Buffer.from(targets[name], 'base64');
     return new Response(body, { status: 200, headers: { 'content-length': String(body.length) } });
+  };
+}
+
+/** One downloadTargets() call: what it says about the refresh and about each target. */
+async function download(downloadTargets, bundle, targets) {
+  const requests = Object.fromEntries(Object.keys(targets).map((name) => [name, 0]));
+  const result = await downloadTargets({
+    metadataDir: spec.metadataDir,
+    metadataUrl: 'https://repo.test/metadata/',
+    targetBaseUrl: TARGET_URL,
+    targetDir: spec.targetDir,
+    targetNames: Object.keys(targets),
+    now,
+    fetchImpl: downloadMirror(bundle, targets, requests),
+  });
+  return {
+    status: result.refresh.status,
+    targets: result.downloaded.map(({ targetName, cached, staleTempsRemoved }) => ({
+      name: targetName, cached, staleTempsRemoved: staleTempsRemoved.length, requests: requests[targetName],
+    })),
   };
 }
 
@@ -256,8 +278,8 @@ async function main() {
       now,
       fetchImpl: mirrorOf(spec.mirror),
     }));
-    // Without an injected error a failed refresh stays a crashed worker, as before.
-    if (!refreshed.ok && spec.failAt == null) throw new Error(`refresh failed: ${refreshed.code} ${refreshed.message}`);
+    // Unless an error was injected or a refusal is expected, this is a crashed worker.
+    if (!refreshed.ok && spec.failAt == null && !spec.refusalExpected) throw new Error(`refresh failed: ${refreshed.code} ${refreshed.message}`);
     writeFileSync(spec.out, JSON.stringify(refreshed.ok
       ? { status: refreshed.value.status }
       : { status: 'rejected', code: refreshed.code, message: refreshed.message, details: refreshed.details }));
@@ -267,21 +289,7 @@ async function main() {
   if (spec.mode === 'download') {
     instrument({ killAt: spec.killAt ?? null, log: spec.log });
     const { downloadTargets } = await import('../../spike/tuf-offline-metadata/client/client-core.mjs');
-    const counter = { targetRequests: 0 };
-    const result = await downloadTargets({
-      metadataDir: spec.metadataDir,
-      metadataUrl: 'https://repo.test/metadata/',
-      targetBaseUrl: TARGET_URL,
-      targetDir: spec.targetDir,
-      targetNames: [spec.targetName],
-      now,
-      fetchImpl: downloadMirror(spec.mirror, spec.targetBytes, counter),
-    });
-    writeFileSync(spec.out, JSON.stringify({
-      status: result.refresh.status,
-      cached: result.downloaded[0].cached,
-      targetRequests: counter.targetRequests,
-    }));
+    writeFileSync(spec.out, JSON.stringify(await download(downloadTargets, spec.mirror, spec.targets)));
     return;
   }
 
@@ -290,42 +298,27 @@ async function main() {
       downloadTargets,
       verifyTrustedStateOffline,
     } = await import('../../spike/tuf-offline-metadata/client/client-core.mjs');
-    const outputPath = resolve(spec.targetDir, ...spec.targetName.split('/'));
-    const download = () => {
-      const counter = { targetRequests: 0 };
-      return outcome(downloadTargets({
-        metadataDir: spec.metadataDir,
-        metadataUrl: 'https://repo.test/metadata/',
-        targetBaseUrl: TARGET_URL,
-        targetDir: spec.targetDir,
-        targetNames: [spec.targetName],
-        now,
-        fetchImpl: downloadMirror(spec.newBundle, spec.newTargetBytes, counter),
-      }).then((result) => ({
-        status: result.refresh.status,
-        cached: result.downloaded[0].cached,
-        staleTempsRemoved: result.downloaded[0].staleTempsRemoved ?? null,
-        targetRequests: counter.targetRequests,
-      })));
-    };
+    const again = () => outcome(download(downloadTargets, spec.mirror, spec.targets));
+    const snapshotTargets = () => Promise.all(Object.keys(spec.targets)
+      .map((name) => snapshotTarget(resolve(spec.targetDir, ...name.split('/')))));
     const offlineDigests = () => outcome(verifyTrustedStateOffline(spec.metadataDir, { now })
       .then((result) => result.sha256));
 
     // 1. Both directories exactly as the killed process left them.
     const crashed = {
       metadata: await snapshotDirectory(spec.metadataDir),
-      target: await snapshotTarget(outputPath),
+      targets: await snapshotTargets(),
     };
     const offline = await offlineDigests();
 
     // 2. Recovery, then once more: healed means a cache hit without a target request.
-    const recovery = await download();
+    const recovery = await again();
     const recovered = {
       metadata: await snapshotDirectory(spec.metadataDir),
-      target: await snapshotTarget(outputPath),
+      targets: await snapshotTargets(),
     };
     const recoveredOffline = await offlineDigests();
-    const second = await download();
+    const second = await again();
 
     writeFileSync(spec.out, JSON.stringify({
       crashed, offline, recovery, recovered, recoveredOffline, second,

@@ -55,7 +55,7 @@ test('every refresh scenario ends as the specification says', () => {
     'a-replayed-timestamp-without-a-valid-snapshot-is-no-floor, step 3',
     'rotated-snapshot-key-clears-a-forwarded-snapshot, step 2',
   ]);
-  assert.ok(report.summary.scenarios >= 16);
+  assert.ok(report.summary.scenarios >= 26);
 });
 
 test('the comparison fails for each kind of wrong or missing answer', () => {

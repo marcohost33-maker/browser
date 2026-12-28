@@ -12,23 +12,30 @@
 //   P2 a directory operation (create, rename, unlink) is atomic, but durable only
 //      after fsync of its directory; until then ANY subset of the pending
 //      operations may survive, applied in their original order (reordering);
-//   P3 an fsync of the directory makes every operation before it durable.
+//   P3 an fsync of a directory makes every operation before it IN that directory
+//      durable. It says nothing about the entry of the directory itself, which is one
+//      of its parent: a new directory whose parent was not synced can be lost with
+//      everything in it, synced or not.
 //
 // This is deliberately stricter than ext4 data=ordered (which, for instance,
 // orders data before a replacing rename): a protocol that is safe here does not rely
 // on such file-system-specific guarantees. Not modelled: torn writes inside one
 // write call, metadata other than directory entries (modes, times), devices that lie
-// about flushes, and directories other than the metadata directory itself.
+// about flushes, and renames from one directory into another (refused).
 //
-// Input: the files of the directory before the run (all durable) and the operation
-// record written by process-kill-worker.mjs (`opsLog`). Output: deduplicated states.
+// Input: the files below one directory before the run (all durable) and the operation
+// record written by process-kill-worker.mjs (`opsLog`), with paths relative to that
+// directory. A killed run and the one after it are one record: a kill loses nothing, so
+// what the first left pending is still pending in the second. Output: deduplicated states.
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 
 const EMPTY = Buffer.alloc(0);
 const MAX_VARIANTS_PER_PREFIX = 256;
 
-function hashState(files) {
+function hashState({ files, directories }) {
   const hash = createHash('sha256');
+  for (const name of directories) hash.update(name).update('/\0');
   for (const name of [...files.keys()].sort()) {
     hash.update(name).update('\0').update(files.get(name)).update('\0');
   }
@@ -44,7 +51,7 @@ function* subsets(items) {
 }
 
 function applyDirectoryOp(entries, op) {
-  if (op.kind === 'bind') entries.set(op.name, op.inode);
+  if (op.kind === 'bind') entries.set(op.name, op.node);
   else if (op.kind === 'rename') {
     if (!entries.has(op.from)) return; // its create was not among the survivors
     entries.set(op.to, entries.get(op.from));
@@ -52,90 +59,129 @@ function applyDirectoryOp(entries, op) {
   } else if (op.kind === 'unlink') entries.delete(op.name);
 }
 
+const newFile = (content = EMPTY) => ({ current: content, durable: content });
+const newDirectory = () => ({ entries: new Map(), durableEntries: new Map(), pending: [] });
+
+/** Everything a power cut may leave of `directory`, as { files, directories } below `path`. */
+function* survivors(directory, path = '') {
+  for (const surviving of subsets(directory.pending)) {
+    const entries = new Map(directory.durableEntries);
+    for (const op of surviving) applyDirectoryOp(entries, op);
+    let variants = [{ files: new Map(), directories: [] }];
+    for (const [name, node] of entries) {
+      const at = `${path}${name}`;
+      const choices = node.entries
+        ? [...survivors(node, `${at}/`)].map((below) => ({ files: below.files, directories: [at, ...below.directories] }))
+        : (node.current.equals(node.durable) ? [node.durable] : [node.durable, node.current])
+          .map((content) => ({ files: new Map([[at, content]]), directories: [] }));
+      variants = variants.flatMap((variant) => choices.map((choice) => ({
+        files: new Map([...variant.files, ...choice.files]),
+        directories: [...variant.directories, ...choice.directories],
+      })));
+    }
+    yield* variants;
+  }
+}
+
 /**
- * @param {Map<string, Buffer>} initialFiles  directory content before the run
+ * @param {Map<string, Buffer>} initialFiles  files before the run, by relative path
  * @param {Array<object>} ops                 operation record of the run
- * @returns {{ states: Array<{ prefix: number, files: Map<string, Buffer>, hash: string }>,
+ * @param {string[]} [initialDirectories]     directories before the run that hold no file
+ * @returns {{ states: Array<{ prefix: number, files: Map<string, Buffer>, directories: string[], hash: string }>,
  *            finalStates: Array<object>, opCount: number }}
  */
-export function powerLossStates(initialFiles, ops) {
-  const inodes = [];
-  const durableEntries = new Map();
-  for (const [name, content] of initialFiles) {
-    inodes.push({ current: content, durable: content });
-    durableEntries.set(name, inodes.length - 1);
+export function powerLossStates(initialFiles, ops, initialDirectories = []) {
+  const root = newDirectory();
+  const parts = (path) => {
+    const normal = posix.normalize(path);
+    if (normal === '..' || normal.startsWith('../') || posix.isAbsolute(normal)) throw new Error(`outside the model: ${path}`);
+    return normal === '.' ? [] : normal.split('/');
+  };
+  const directoryAt = (names) => names.reduce((directory, name) => {
+    const next = directory.entries.get(name);
+    if (!next?.entries) throw new Error(`no directory ${names.join('/')}`);
+    return next;
+  }, root);
+  const locate = (path) => {
+    const names = parts(path);
+    return { directory: directoryAt(names.slice(0, -1)), name: names.at(-1) };
+  };
+  const fileAt = (path) => {
+    const { directory, name } = locate(path);
+    return directory.entries.get(name);
+  };
+  const change = (directory, op) => {
+    applyDirectoryOp(directory.entries, op);
+    directory.pending.push(op);
+  };
+  const persist = (directory) => {
+    directory.durableEntries = new Map(directory.entries);
+    directory.pending = [];
+  };
+  const makeDirectories = (path, afterEach) => {
+    let directory = root;
+    for (const name of parts(path)) {
+      if (!directory.entries.has(name)) {
+        change(directory, { kind: 'bind', name, node: newDirectory() });
+        afterEach?.(directory);
+      }
+      directory = directory.entries.get(name);
+    }
+    return directory;
+  };
+
+  for (const path of initialDirectories) makeDirectories(path, persist);
+  for (const [path, content] of initialFiles) {
+    const directory = makeDirectories(posix.dirname(path), persist);
+    change(directory, { kind: 'bind', name: posix.basename(path), node: newFile(content) });
+    persist(directory);
   }
-  let currentEntries = new Map(durableEntries);
-  let pending = []; // directory operations since the last directory fsync
 
   const byHash = new Map();
   const finalStates = [];
-
   const crashStatesAt = (prefix) => {
-    const variants = [];
-    for (const surviving of subsets(pending)) {
-      const entries = new Map(durableEntries);
-      for (const op of surviving) applyDirectoryOp(entries, op);
-      const reachable = [...new Set(entries.values())];
-      const unsynced = reachable.filter((id) => !inodes[id].current.equals(inodes[id].durable));
-      for (const early of subsets(unsynced)) {
-        const files = new Map();
-        for (const [name, id] of entries) {
-          files.set(name, early.includes(id) ? inodes[id].current : inodes[id].durable);
-        }
-        variants.push(files);
-        if (variants.length > MAX_VARIANTS_PER_PREFIX) {
-          throw new Error(`more than ${MAX_VARIANTS_PER_PREFIX} crash states after op ${prefix}`);
-        }
-      }
-    }
-    for (const files of variants) {
-      const hash = hashState(files);
-      if (!byHash.has(hash)) byHash.set(hash, { prefix, files, hash });
-      if (prefix === ops.length) finalStates.push({ prefix, files, hash });
+    let count = 0;
+    for (const { files, directories } of survivors(root)) {
+      count += 1;
+      if (count > MAX_VARIANTS_PER_PREFIX) throw new Error(`more than ${MAX_VARIANTS_PER_PREFIX} crash states after op ${prefix}`);
+      const state = { prefix, files, directories: directories.sort() };
+      state.hash = hashState(state);
+      if (!byHash.has(state.hash)) byHash.set(state.hash, state);
+      if (prefix === ops.length) finalStates.push(state);
     }
   };
 
   crashStatesAt(0);
   ops.forEach((op, index) => {
     if (op.op === 'open-write') {
-      const existing = currentEntries.get(op.name);
+      const existing = fileAt(op.name);
       if (!op.exclusive && existing !== undefined) {
-        inodes[existing].current = EMPTY; // truncate in place, same inode
+        existing.current = EMPTY; // truncate in place, same inode
       } else {
-        inodes.push({ current: EMPTY, durable: EMPTY });
-        const inode = inodes.length - 1;
-        currentEntries.set(op.name, inode);
-        pending.push({ kind: 'bind', name: op.name, inode });
+        const { directory, name } = locate(op.name);
+        change(directory, { kind: 'bind', name, node: newFile() });
       }
     } else if (op.op === 'write') {
-      inodes[currentEntries.get(op.name)].current = Buffer.from(op.data, 'base64');
+      fileAt(op.name).current = Buffer.from(op.data, 'base64');
     } else if (op.op === 'fsync') {
-      const inode = inodes[currentEntries.get(op.name)];
-      inode.durable = inode.current;
+      const file = fileAt(op.name);
+      file.durable = file.current;
     } else if (op.op === 'rename') {
-      currentEntries.set(op.to, currentEntries.get(op.from));
-      currentEntries.delete(op.from);
-      pending.push({ kind: 'rename', from: op.from, to: op.to });
+      const [from, to] = [locate(op.from), locate(op.to)];
+      if (from.directory !== to.directory) throw new Error(`rename between directories: ${op.from} -> ${op.to}`);
+      change(from.directory, { kind: 'rename', from: from.name, to: to.name });
     } else if (op.op === 'unlink') {
-      currentEntries.delete(op.name);
-      pending.push({ kind: 'unlink', name: op.name });
+      const { directory, name } = locate(op.name);
+      change(directory, { kind: 'unlink', name });
     } else if (op.op === 'fsync-dir') {
-      if (op.name === '.') {
-        // P3: everything before it is durable, entries exactly as they are now.
-        durableEntries.clear();
-        for (const [name, id] of currentEntries) durableEntries.set(name, id);
-        pending = [];
-      }
-      // A sync of an ancestor (directory creation) does not touch these entries.
+      persist(directoryAt(parts(op.name)));
     } else if (op.op === 'mkdir') {
-      // The metadata directory itself exists before a refresh; nothing to model.
+      makeDirectories(op.name);
     } else {
       throw new Error(`unknown operation ${op.op}`);
     }
     crashStatesAt(index + 1);
   });
-  currentEntries = null;
 
   return { states: [...byHash.values()], finalStates, opCount: ops.length };
 }
