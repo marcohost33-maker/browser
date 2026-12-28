@@ -34,7 +34,7 @@ Superuser.
 
 ## Lehre
 
-- Die Kalibrierung gehoert vor das Urteil ueber das Geprueft: Sie zeigte sofort, dass das
+- Die Kalibrierung gehoert vor das Urteil ueber den Pruefling: Sie zeigte sofort, dass das
   Messgeraet falsch lag. Ohne sie haette der naheliegende Schritt den Store "repariert".
 - Eine Kalibrierung gilt fuer die Last, mit der sie gemacht wurde. Kommt ein neuer
   Pruefling dazu, kommen seine Modi, Aufrufe und Groessen in die Kalibrierung.
