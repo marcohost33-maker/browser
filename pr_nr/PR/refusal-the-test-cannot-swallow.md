@@ -20,6 +20,9 @@ scheitert daran, egal was der Test daraus macht.
   Eintrag, den niemand mehr braucht, ist ein Fehler.
 - Geprueft durch den echten Testlauf und nicht durch Aufruf der Funktion. So fiel auf, dass
   `fetch` Port 9 selbst ablehnt und der erste Test die Sperre nie erreicht hatte.
+- Sie fand auch den Fehler ihres Autors: Zwei Dateien mit Electron-Tests fehlten in der
+  Liste, weil sie auf dem Entwicklungsrechner uebersprungen werden. Eine Beobachtung sieht
+  nur, was gelaufen ist; die CI, in der sie laufen, wurde sofort rot.
 
 ## Grenze
 

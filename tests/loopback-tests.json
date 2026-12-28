@@ -6,8 +6,16 @@
       "why": "serves the page to a real browser and counts who contacts the foreign endpoints"
     },
     {
+      "file": "tests/e2e/exfil-connect-src.e2e.test.js",
+      "why": "its Electron probe serves the page and counts who contacts the foreign endpoint"
+    },
+    {
       "file": "tests/e2e/outer-sandbox-browser.e2e.test.js",
       "why": "serves the page to a real browser and counts who contacts the foreign endpoints"
+    },
+    {
+      "file": "tests/e2e/outer-sandbox-electron.e2e.test.js",
+      "why": "counts who contacts the foreign endpoints from the page in Electron"
     },
     {
       "file": "tests/security/header-override-regression.test.js",

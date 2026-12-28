@@ -20,7 +20,10 @@ on:
       - "spike/runtime-eval/**"
       - "spike/outer-sandbox/**"
       - "src/security/**"
+      - "scripts/lib/**"
+      - "scripts/run-tests.js"
       - "tests/e2e/**"
+      - "tests/loopback-tests.json"
       - ".github/workflows/runtime-eval-ci.yml"
   pull_request:
     branches: ["main"]
@@ -28,7 +31,10 @@ on:
       - "spike/runtime-eval/**"
       - "spike/outer-sandbox/**"
       - "src/security/**"
+      - "scripts/lib/**"
+      - "scripts/run-tests.js"
       - "tests/e2e/**"
+      - "tests/loopback-tests.json"
       - ".github/workflows/runtime-eval-ci.yml"
 
 permissions: {}

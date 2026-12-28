@@ -11,14 +11,14 @@ const github = fileURLToPath(new URL('../../.github/', import.meta.url));
 const yaml = Object.fromEntries(readdirSync(github, { recursive: true })
   .map((name) => name.replaceAll('\\', '/'))
   .filter((name) => /\.ya?ml$/.test(name))
-  .map((name) => [name, readFileSync(`${github}${name}`, 'utf8')]));
+  .map((name) => [name, readFileSync(`${github}${name}`, 'utf8').replaceAll('\r\n', '\n')])); // a Windows checkout
 
 /** Each action has one commit in all files, and the version that a reader can look up. */
 function pinProblems(files) {
   const problems = [];
   const pins = new Map();
   for (const [name, text] of Object.entries(files)) {
-    text.split(/\r?\n/).forEach((line, index) => {
+    text.split('\n').forEach((line, index) => {
       const uses = /^\s*(?:-\s+)?uses:\s*(.*)$/.exec(line)?.[1];
       if (uses === undefined || uses.startsWith('./')) return;
       const pin = /^([\w.-]+\/[\w./-]+)@([0-9a-f]{40})  # (v\d+\.\d+\.\d+)$/.exec(uses);

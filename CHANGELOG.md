@@ -12,7 +12,7 @@ Versionierung nach [SemVer](https://semver.org/lang/de/).
 - Netzsperre fuer alle Tests (`scripts/lib/network-guard.cjs`): `npm test` laesst keinen
   Testprozess ins Netz, auch keine DNS-Frage, und erfaehrt jeden Versuch selbst. Ein Test,
   der einen Fehler erwartet, kann ihn deshalb nicht verdecken. Wer einen Server auf dem
-  eigenen Rechner braucht, steht in `tests/loopback-tests.json`; heute sind das fuenf
+  eigenen Rechner braucht, steht in `tests/loopback-tests.json`; heute sind das sieben
   Dateien. Die Sperre deckt Node-Prozesse, sie ist keine Sandbox.
 - Vergleich ganzer TUF-Refreshes mit fortschreitender Uhr: 26 Szenarien, 65 Refreshes
   (vorher 18 und 44). Ein gleicher Timestamp wird bis zur Sekunde vor dem Ablauf angenommen

@@ -129,7 +129,7 @@ test('a scoped run plans only its scope and leaves other ledger entries alone', 
 // and fetch does not refuse it by itself, as it does with port 9.
 const SWALLOW = "const quiet = async (run) => { try { await run(); } catch {} };\n";
 const attempt = (code, imports = '') => `${HEAD}${imports}${SWALLOW}test('t', () => quiet(async () => { ${code} }));\n`;
-const CALL = "require('node:net').connect(4, '127.0.0.1').on('error', () => {})";
+const CALL = "const call = `require('node:net').connect(4, '127.0.0.1').on('error', () => {})`;\n";
 const NETWORK_USES = {
   fetch: [attempt("await fetch('http://127.0.0.1:4/');"), 'connect 127.0.0.1'],
   http: [attempt("http.get('http://localhost:4/').on('error', () => {});", "import http from 'node:http';\n"), 'connect localhost'],
@@ -155,11 +155,11 @@ const NETWORK_USES = {
     'dns resolve4 localhost from a DNS server',
   ],
   child: [
-    attempt(`execFileSync(process.execPath, ['-e', ${JSON.stringify(CALL)}], { stdio: 'ignore' });`, "import { execFileSync } from 'node:child_process';\n"),
+    attempt("execFileSync(process.execPath, ['-e', call], { stdio: 'ignore' });", `import { execFileSync } from 'node:child_process';\n${CALL}`),
     'connect 127.0.0.1',
   ],
   worker: [
-    attempt(`await new Promise((done) => { new Worker(${JSON.stringify(CALL)}, { eval: true }).on('error', done).on('exit', done); });`, "import { Worker } from 'node:worker_threads';\n"),
+    attempt("await new Promise((done) => { new Worker(call, { eval: true }).on('error', done).on('exit', done); });", `import { Worker } from 'node:worker_threads';\n${CALL}`),
     'connect 127.0.0.1',
   ],
 };
